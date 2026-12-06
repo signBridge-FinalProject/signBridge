@@ -19,7 +19,7 @@
 | Source | State |
 |---|---|
 | SB-48 report and evidence CSVs, SB-49 report and results (`origin/main` at `04068ea`) | Read |
-| Local aggregate quality run on train and validation (5 December 2026) | Aggregate output files read; the script was not re-run for this document |
+| Local aggregate quality run on train and validation (5 December 2026) | Aggregate outputs in [SB-60/](SB-60/); the script was not re-run for this document |
 | Jira SB-60, SB-62, SB-64 (description, acceptance criteria, comments) | Read on 5 and 6 December 2026. No comments exist on the three issues. SB-60's description was updated on 6 December |
 | Confluence: Sprint 5 Planning Record (v7), Sprint 4 and Sprint 3 Review – Advisor Feedback, Statement of Work v16 (relevant sections), SB-48 summary | Read |
 | Team correspondence of 6 December 2026 (section 7) | Relayed by the SB-60 owner. **Not independently checked in Jira or elsewhere** |
@@ -97,7 +97,7 @@ Jira shows SB-60, SB-62 and SB-64 as "Yapılacaklar" (To Do) when read. That sta
 
 ### 5.2 Quality run on train and validation (aggregate)
 
-The run measured simple brightness, contrast, sharpness, motion and frozen-frame values on the colour videos of the three classes. It checks none of: whether the sign is correct, whether hands are visible, whether MediaPipe can track the signer.
+The run measured simple brightness, contrast, sharpness, motion and frozen-frame values on the colour videos of the three classes. It checks none of: whether the sign is correct, whether hands are visible, whether MediaPipe can track the signer. The aggregate outputs are in [SB-60/](SB-60/): [summary.csv](SB-60/summary.csv), [class-summary.csv](SB-60/class-summary.csv), [quality-distribution.csv](SB-60/quality-distribution.csv) and [run.json](SB-60/run.json). `run.json` lists `no_quality_selection: ["test"]`, a script parameter (the same default appears in the SB-49 record). The run read only train and validation; its outputs contain no test rows.
 
 | Item | Record |
 |---|---|
@@ -106,7 +106,7 @@ The run measured simple brightness, contrast, sharpness, motion and frozen-frame
 | Parameters | `--classes 83,52,211`, 40 per class, train and validation only; defaults for all thresholds (frames ≥ 16, brightness 30–225, contrast ≥ 15, motion ≥ 0.5, frozen ratio ≤ 0.5) |
 | Inputs | The SHA-256 values of the class list, train labels and validation labels match those recorded in SB-49 |
 
-| Split | Measured | Excluded by thresholds | Passed but not selected | Selected | Signers |
+| Split | Measured | Excluded by thresholds | Passed but not selected | Selected | Distinct signers across the three classes |
 |---|---|---|---|---|---|
 | train | 365 | 0 | 245 | 120 | 31 |
 | validation | 58 | 0 | 0 | 58 | 6 |
@@ -119,7 +119,7 @@ The run measured simple brightness, contrast, sharpness, motion and frozen-frame
 
 ## 6. Proposed fuller MVP candidate set (separate; not an accepted vocabulary)
 
-The evidence supports at most a candidate list of the **nine glosses matched at name level in SB-48**: HASTANE, DOKTOR, YARDIM, İLAÇ, ECZANE, YARIN, OKUL, ÇAY and TEŞEKKÜR. SAAT would join only after a positive linguistic check. They have 112–127 train and 16–20 validation labelled samples per class (SB-48), and no threshold exclusions in the SB-49 run on train and validation.
+The evidence supports at most a candidate list of the **nine glosses matched at name level in SB-48**: HASTANE, DOKTOR, YARDIM, İLAÇ, ECZANE, YARIN, OKUL, ÇAY and TEŞEKKÜR. SAAT would join only after a positive linguistic check. Across the nine glosses, each class has 112–127 train and 16–20 validation labelled samples (SB-48 `coverage-glosses.csv`), and no threshold exclusions in the SB-49 run on train and validation.
 
 Proposed conditions for adding a class (for the team and advisor to accept or change):
 
@@ -161,17 +161,14 @@ Sources are marked: **Jira** (read on 5 and 6 December 2026), **Confluence** (Sp
 
 The TİD meaning check is not an added closing condition for SB-60: AC-3 asks to record reviewer feedback when available, or to mark the check pending, and the pending check and its coordinator are recorded above.
 
-## 8. Delivery status of the acceptance criteria
+## 8. Acceptance criteria and sections
 
-| AC | Content in this document | Publishing, review and merge |
-|---|---|---|
-| AC-1 | Section 3 | Pending |
-| AC-2 | Section 4 | Pending |
-| AC-3 | Sections 5 and 6 | Pending; per-sign meaning checks are marked pending |
-| AC-4 | Section 7 | **Not published.** Publication, and the follow-up record in the issue and in Confluence, are pending |
-| AC-5 | Branch `SB-60` exists locally only; nothing committed, pushed or opened as a pull request | Pending |
-| AC-6 | — | Not started |
-| AC-7 | — | Not started |
+| AC | Section |
+|---|---|
+| AC-1 | Section 3 |
+| AC-2 | Section 4 |
+| AC-3 | Sections 5 and 6 |
+| AC-4 | Section 7 |
 
 ## 9. Known limitations
 
