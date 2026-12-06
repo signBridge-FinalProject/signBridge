@@ -1,0 +1,3 @@
+split,labelled_samples_all_classes,classes_all,labelled_samples_chosen_classes,classes_chosen,measured,missing_colour,unreadable,excluded_by_threshold,passing_not_selected,selected,selected_signers,quality_selection,exclusions_by_measure
+train,28142,226,365,3,365,0,0,0,245,120,31,yes,
+validation,4418,226,58,3,58,0,0,0,0,58,6,yes,

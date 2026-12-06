@@ -9,5 +9,6 @@ Index of the dataset documents for SignBridge-TR. Dataset files (videos, label f
 | [SB-46](https://el-dili.atlassian.net/browse/SB-46) | [SB-46_AUTSL_Verification.md](SB-46_AUTSL_Verification.md), evidence in [SB-46/](SB-46/) | Verified archives, counts, label format, class mapping and signer-independent splits |
 | [SB-47](https://el-dili.atlassian.net/browse/SB-47) | [SB-47_Storage_and_Schema.md](SB-47_Storage_and_Schema.md), [SB-47_Validation.md](SB-47_Validation.md) | Lexicon metadata storage decision, schema and validation |
 | [SB-48](https://el-dili.atlassian.net/browse/SB-48) | [SB-48_Coverage_Audit.md](SB-48_Coverage_Audit.md), evidence in [SB-48/](SB-48/) | Scenario coverage audit against the AUTSL class list |
+| [SB-60](https://el-dili.atlassian.net/browse/SB-60) | [SB-60_MVP_Vocabulary_and_Pilot_Proposal.md](SB-60_MVP_Vocabulary_and_Pilot_Proposal.md), evidence in [SB-60/](SB-60/) | Proposal for the demo scenario, the three-class Sprint 5 recognition pilot and a candidate MVP vocabulary, with decision status |
 
-Order of the AUTSL records: access (SB-16) → verification (SB-46) → exploration summary (SB-12/SB-52) → coverage (SB-48).
+Order of the AUTSL records: access (SB-16) → verification (SB-46) → exploration summary (SB-12/SB-52) → coverage (SB-48) → MVP and pilot proposal (SB-60).

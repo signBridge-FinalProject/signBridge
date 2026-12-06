@@ -1,0 +1,7 @@
+split,class_id,before,excluded,selected,signers_before,signers_selected
+train,52,112,0,40,28,28
+train,83,126,0,40,31,31
+train,211,127,0,40,31,31
+validation,52,18,0,18,5,5
+validation,83,20,0,20,6,6
+validation,211,20,0,20,6,6
