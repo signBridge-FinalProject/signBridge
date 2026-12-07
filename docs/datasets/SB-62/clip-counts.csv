@@ -1,0 +1,7 @@
+split,class_id,attempted,successful,failed,frame_count_match,frame_count_mismatch
+train,52,112,112,0,111,1
+train,83,126,126,0,126,0
+train,211,127,127,0,127,0
+val,52,18,18,0,18,0
+val,83,20,20,0,20,0
+val,211,20,20,0,20,0
