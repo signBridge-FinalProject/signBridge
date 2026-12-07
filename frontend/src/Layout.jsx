@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { NavLink, Outlet, useFetcher, useMatches, useLocation } from 'react-router'
 
 export function Layout() {
+  const signout = useFetcher()
+  const demo = useMatches().some(route => route.id === 'demo')
   const { pathname } = useLocation()
   const previousPath = useRef(pathname)
   const main = useRef(null)
@@ -30,10 +32,14 @@ export function Layout() {
             <NavLink to="/" end>Başlangıç</NavLink>
             <NavLink to="/klavye">Klavye</NavLink>
             <NavLink to="/kurulum">Kurulum</NavLink>
+            {demo && <signout.Form action="/cikis" method="post">
+              <button className="nav-logout" disabled={signout.state !== 'idle'}>Çıkış yap</button>
+            </signout.Form>}
           </nav>
         </div>
       </header>
       <main id="icerik" ref={main} tabIndex={-1} className="wrap">
+        {demo && signout.data && <p role="alert">{signout.data}</p>}
         <Outlet />
       </main>
       <footer className="wrap footer"><span>SignBridge-TR</span>Yaşar Üniversitesi</footer>
