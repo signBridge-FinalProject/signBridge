@@ -73,7 +73,7 @@ export function InstallGuide() {
       <p>Kurulumu destekleyen bir tarayıcıda adres çubuğundaki yükleme simgesini veya menüdeki uygulama yükleme seçeneğini kullanın. iPhone’da Safari’nin paylaşım menüsünden “Ana Ekrana Ekle”yi seçin.</p>
       <p>Kurulumdan sonra İşaret Köprüsü’nü cihazınızdaki SignBridge simgesinden açabilirsiniz.</p>
       <h2>Çevrimdışı açma</h2>
-      <p>İlk açılışta çevrimiçi kalın. Uygulama dosyaları cihaza kaydedildikten sonra başlangıç sayfasını ve bu rehberleri internet bağlantısı olmadan da açabilirsiniz.</p>
+      <p>İlk açılışta çevrimiçi kalın. Uygulama dosyaları cihaza kaydedildikten sonra klavye ve kurulum rehberlerini internet bağlantısı olmadan da açabilirsiniz.</p>
     </Article>
   )
 }
