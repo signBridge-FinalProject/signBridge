@@ -20,7 +20,16 @@ The run used the [SB-50 extractor](../../ml/eval/extract_landmarks.py) with Pyth
 
 **Frame counts:** 364/365 train and 58/58 validation clips matched the decoder's reported frame count. One DOKTOR training clip reports 61 frames; 46 were decoded and written. MPEG decoding warnings appeared during the batch but were not traced to a specific frame. Source playback showed the hands lowering at the end. Which frames are represented in the shorter sequence remains unresolved. The output was retained and flagged; no clip was discarded as unusable.
 
-**Hand detection:** In the six-clip smoke check (one per class per split), at least one hand was detected in 349/367 frames (95.1%). The longest run with neither hand detected was four frames. This rate applies only to the six clips. To obtain the full-run rate from the private aggregate CSV, divide the sum of any_hand_frames by the sum of frames. The full-run rate has not yet been transcribed here. Missing hands in individual frames do not by themselves make a clip unusable.
+**Hand detection:** Across all 423 clips, at least one hand was detected in **25,409 of 27,125 decoded frames (93.67%)**. The denominator counts frames actually extracted, including the 46 available frames from the flagged clip. Percentages use summed frame counts from the local aggregate CSV.
+
+| Class | Train: frames with a hand / decoded | Validation: frames with a hand / decoded |
+|---|---:|---:|
+| DOKTOR (52) | 6,797 / 7,038 (96.58%) | 1,109 / 1,115 (99.46%) |
+| HASTANE (83) | 8,408 / 9,273 (90.67%) | 1,333 / 1,453 (91.74%) |
+| YARDIM (211) | 6,716 / 7,138 (94.09%) | 1,046 / 1,108 (94.40%) |
+| All three classes | 21,921 / 23,449 (93.48%) | 3,488 / 3,676 (94.89%) |
+
+The separate six-clip smoke check recorded 349/367 frames (95.1%) with at least one hand and a longest gap of four frames with neither hand detected. Hand presence measures detector coverage; it does not establish landmark accuracy or correct sign recognition.
 
 ## SB-64 handoff (authorised environment only)
 
