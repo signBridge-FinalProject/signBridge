@@ -18,6 +18,27 @@ GROUPS = [
 ]
 
 
+# 21-point hand skeleton (SB-61), same edges as MediaPipe's HAND_CONNECTIONS,
+# defined here so visualisation does not need mediapipe installed.
+# Landmark 0 is the wrist; 1-4 thumb, 5-8 index, 9-12 middle, 13-16 ring,
+# 17-20 pinky (base to tip).
+HAND_WRIST = 0
+HAND_CONNECTIONS = (
+    # palm
+    (0, 1), (0, 5), (5, 9), (9, 13), (13, 17), (0, 17),
+    # thumb
+    (1, 2), (2, 3), (3, 4),
+    # index
+    (5, 6), (6, 7), (7, 8),
+    # middle
+    (9, 10), (10, 11), (11, 12),
+    # ring
+    (13, 14), (14, 15), (15, 16),
+    # pinky
+    (17, 18), (18, 19), (19, 20),
+)
+
+
 def group_array(landmark_list, count, fields):
     """Convert a MediaPipe landmark list to a (count, len(fields)) array.
 

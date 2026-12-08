@@ -1,0 +1,621 @@
+"""Hand landmark overlay for one local video and its SB-50 .npz (Jira SB-61).
+
+Draws the MediaPipe Holistic hand landmarks stored by ``extract_landmarks.py``
+(SB-50) onto the matching video frames and writes:
+
+- an upscaled, annotated MP4 at the source FPS,
+- a contact sheet PNG of selected frames,
+- one PNG per selected frame,
+- optionally, for ``--verify-frames``, a raw-vs-overlay PNG per frame and the
+  wrist coordinates and masks at frames i-1, i, i+1 (printed and saved as JSON),
+- a run record JSON with the checks, warnings and output paths.
+
+Alignment is by frame index only: ``keypoints[i]`` is drawn on the i-th decoded
+frame. Timestamps are only used for the on-frame label (t = i / source_fps).
+A hand is drawn only when its mask value is 1; zero-filled hands (mask 0) are
+never drawn. Fuller missing-hand handling is out of scope here (SB-66).
+
+The pure helpers (layout offsets, pixel conversion, checks, config) need only
+numpy. OpenCV is imported inside the rendering functions so tests and other
+modules can use the helpers without it.
+
+Usage:
+    python ml/eval/visualize_landmarks.py --video VIDEO.mp4 \
+        --landmarks VIDEO.npz --out OUT_DIR [--scale 4] \
+        [--frames 8 10 13 ...] [--draw both] [--verify-frames 10 18] \
+        [--grid-cols 4] [--allow-frame-mismatch] [--config overlay.json]
+
+Videos, .npz files and the generated MP4/PNG outputs must stay outside the
+repository. Like SB-50, the script refuses to write inside the repository
+unless the output folder is gitignored.
+"""
+
+import argparse
+import datetime as dt
+import json
+import platform
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from extract_landmarks import read_npz, unsafe_output_paths
+from landmark_layout import HAND_CONNECTIONS, HAND_WRIST
+
+EXPECTED_LAYOUT = "legacy_holistic_543"
+HAND_GROUPS = ("left_hand", "right_hand")
+DRAW_MODES = ("landmarks", "bbox", "both")
+DEFAULT_SCALE = 4
+DEFAULT_GRID_COLS = 4
+DEFAULT_SHEET_FRAMES = 8
+BBOX_PAD_PX = 3  # bounding-box padding in source-video pixels (before upscaling)
+
+# BGR colours. MediaPipe's left_hand / right_hand naming is kept as stored.
+HAND_COLORS = {"left_hand": (0, 165, 255),    # orange
+               "right_hand": (255, 191, 0)}   # blue
+HAND_LABELS = {"left_hand": "left_hand", "right_hand": "right_hand"}
+
+CONFIG_KEYS = ("video", "landmarks", "out", "scale", "frames", "draw",
+               "verify_frames", "grid_cols", "allow_frame_mismatch")
+CONFIG_PATH_KEYS = ("video", "landmarks", "out")
+DEFAULTS = {"scale": DEFAULT_SCALE, "frames": None, "draw": "both",
+            "verify_frames": None, "grid_cols": DEFAULT_GRID_COLS,
+            "allow_frame_mismatch": False}
+
+
+class OverlayError(Exception):
+    """Input problem that stops the run with a clear message (exit code 1)."""
+
+
+# --------------------------------------------------------------------------
+# Pure helpers (numpy only)
+# --------------------------------------------------------------------------
+
+def group_slices(meta):
+    """{group: (start, stop, landmarks, fields)} computed from meta.
+
+    Offsets follow ``meta["concat_order"]`` and the per-group ``landmarks`` and
+    ``fields`` counts in ``meta["groups"]``; nothing is hardcoded.
+    """
+    try:
+        order = meta["concat_order"]
+        groups = meta["groups"]
+    except KeyError as exc:
+        raise OverlayError(f"landmark meta has no {exc.args[0]!r} field") from None
+    slices, offset = {}, 0
+    for name in order:
+        g = groups[name]
+        landmarks, fields = int(g["landmarks"]), len(g["fields"])
+        values = landmarks * fields
+        if "values" in g and int(g["values"]) != values:
+            raise OverlayError(f"meta groups.{name}: values={g['values']} but "
+                               f"landmarks x fields = {values}")
+        slices[name] = (offset, offset + values, landmarks, fields)
+        offset += values
+    if "vector_size" in meta and int(meta["vector_size"]) != offset:
+        raise OverlayError(f"meta vector_size={meta['vector_size']} but groups sum to {offset}")
+    return slices
+
+
+def mask_column(meta, name):
+    """Column of ``name`` in the mask array, from ``meta["mask_order"]``."""
+    order = meta.get("mask_order") or meta.get("concat_order")
+    if not order or name not in order:
+        raise OverlayError(f"group {name!r} not in meta mask_order {order}")
+    return order.index(name)
+
+
+def group_points(row, slices, name):
+    """One frame's landmarks of ``name`` as an array [landmarks, fields]."""
+    start, stop, landmarks, fields = slices[name]
+    return np.asarray(row[start:stop], dtype=np.float32).reshape(landmarks, fields)
+
+
+def to_pixels(points, width, height, scale=1.0):
+    """Normalized MediaPipe x, y (0-1) -> pixel x, y in a width x height frame
+    upscaled by ``scale``. Returns float64 [N, 2]; rounding happens at draw time."""
+    pts = np.asarray(points, dtype=np.float64)
+    return np.stack([pts[:, 0] * width * scale, pts[:, 1] * height * scale], axis=1)
+
+
+def hand_bbox(pixels, pad, img_w, img_h):
+    """(x0, y0, x1, y1) int box around pixel points, padded and clamped to the image."""
+    x0, y0 = np.floor(pixels.min(axis=0) - pad)
+    x1, y1 = np.ceil(pixels.max(axis=0) + pad)
+    return (int(max(0, x0)), int(max(0, y0)),
+            int(min(img_w - 1, x1)), int(min(img_h - 1, y1)))
+
+
+def present_hands(mask_row, meta):
+    """Hand groups whose mask value is 1 in this frame (MediaPipe naming)."""
+    return [name for name in HAND_GROUPS if int(mask_row[mask_column(meta, name)]) == 1]
+
+
+def frame_label(index, fps, hands):
+    """Corner text lines: frame index, time in seconds and the drawn hands."""
+    t = index / fps if fps else 0.0
+    return [f"frame {index}  t={t:.3f}s",
+            "hands: " + (", ".join(hands) if hands else "none")]
+
+
+def check_layout(meta):
+    name = meta.get("layout_name")
+    if name != EXPECTED_LAYOUT:
+        raise OverlayError(f"layout_name is {name!r}, expected {EXPECTED_LAYOUT!r}; "
+                           "this tool only reads SB-50 legacy Holistic files")
+
+
+def check_video_name(meta, video_path):
+    """Warning text if the .npz was made from a different file name, else None."""
+    stored = meta.get("video")
+    actual = Path(video_path).name
+    if stored != actual:
+        return f"video name in .npz meta is {stored!r} but --video is {actual!r}"
+    return None
+
+
+def check_frame_counts(decoded, meta, rows):
+    """List of mismatch messages between decoded frames, meta and keypoint rows."""
+    problems = []
+    meta_count = meta.get("frame_count")
+    if meta_count is not None and int(meta_count) != decoded:
+        problems.append(f"video decoded {decoded} frames but meta frame_count is {meta_count}")
+    if rows != decoded:
+        problems.append(f"video decoded {decoded} frames but .npz has {rows} keypoint rows")
+    return problems
+
+
+def default_sheet_frames(n, count=DEFAULT_SHEET_FRAMES):
+    """Evenly spaced frame indices across [0, n-1] when --frames is not given."""
+    if n <= 0:
+        return []
+    return sorted({int(round(v)) for v in np.linspace(0, n - 1, min(count, n))})
+
+
+def check_frame_indices(indices, n, option):
+    bad = [i for i in indices if i < 0 or i >= n]
+    if bad:
+        raise OverlayError(f"{option} {bad} out of range; valid frames are 0..{n - 1}")
+
+
+def wrist_record(keypoints, mask, meta, slices, index, width, height, scale):
+    """Wrist position and mask of each hand at one frame."""
+    rec = {"frame": index, "t_s": round(index / meta["source_fps"], 3)
+           if meta.get("source_fps") else None}
+    for name in HAND_GROUPS:
+        m = int(mask[index, mask_column(meta, name)])
+        xy = group_points(keypoints[index], slices, name)[HAND_WRIST, :2]
+        px = to_pixels(xy[None, :], width, height)[0]
+        entry = {"mask": m, "norm_xy": [round(float(v), 4) for v in xy],
+                 "px": [round(float(v), 1) for v in px],
+                 "px_scaled": [round(float(v) * scale, 1) for v in px]}
+        if m == 0:
+            entry["note"] = "mask 0: zero-filled, not drawn"
+        rec[name] = entry
+    return rec
+
+
+def wrist_neighbourhood(keypoints, mask, meta, slices, index, width, height, scale):
+    """Wrist records for frames index-1, index, index+1 (clamped to the clip)."""
+    n = keypoints.shape[0]
+    return [wrist_record(keypoints, mask, meta, slices, j, width, height, scale)
+            for j in (index - 1, index, index + 1) if 0 <= j < n]
+
+
+def format_wrist_table(records, centre, scale):
+    lines = [f"  {'frame':>6}  {'right_hand wrist':<44}  left_hand wrist"]
+    for rec in records:
+        cells = []
+        for name in ("right_hand", "left_hand"):
+            e = rec[name]
+            if e["mask"]:
+                cells.append(f"mask=1 y={e['norm_xy'][1]:.3f} px=({e['px'][0]:.1f},{e['px'][1]:.1f})"
+                             f" x{scale}=({e['px_scaled'][0]:.0f},{e['px_scaled'][1]:.0f})")
+            else:
+                cells.append("mask=0 (not drawn)")
+        marker = "*" if rec["frame"] == centre else " "
+        lines.append(f" {marker}{rec['frame']:>6}  {cells[0]:<44}  {cells[1]}")
+    return "\n".join(lines)
+
+
+def load_config(path):
+    """Read a JSON config. Relative paths are resolved against the config folder."""
+    path = Path(path)
+    with open(path, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    if not isinstance(cfg, dict):
+        raise OverlayError(f"config {path} must be a JSON object")
+    unknown = sorted(set(cfg) - set(CONFIG_KEYS))
+    if unknown:
+        raise OverlayError(f"config {path}: unknown keys {unknown}; allowed: {list(CONFIG_KEYS)}")
+    for key in CONFIG_PATH_KEYS:
+        if key in cfg and cfg[key] is not None:
+            p = Path(cfg[key]).expanduser()
+            cfg[key] = str(p if p.is_absolute() else (path.parent / p).resolve())
+    return cfg
+
+
+def merge_settings(args, cfg=None):
+    """Command line wins over the config file, which wins over the defaults."""
+    cfg = cfg or {}
+    out = {}
+    for key in CONFIG_KEYS:
+        cli = getattr(args, key, None)
+        if key == "allow_frame_mismatch":
+            cli = True if cli else None
+        if cli is not None:
+            out[key] = cli
+        elif key in cfg:
+            out[key] = cfg[key]
+        else:
+            out[key] = DEFAULTS.get(key)
+    missing = [k for k in CONFIG_PATH_KEYS if not out.get(k)]
+    if missing:
+        raise OverlayError("missing required setting(s): "
+                           + ", ".join("--" + k for k in missing)
+                           + " (give them on the command line or in --config)")
+    if out["draw"] not in DRAW_MODES:
+        raise OverlayError(f"draw must be one of {DRAW_MODES}, got {out['draw']!r}")
+    if int(out["scale"]) < 1:
+        raise OverlayError("scale must be >= 1")
+    if int(out["grid_cols"]) < 1:
+        raise OverlayError("grid_cols must be >= 1")
+    out["scale"] = int(out["scale"])
+    out["grid_cols"] = int(out["grid_cols"])
+    for key in ("frames", "verify_frames"):
+        if out[key] is not None:
+            out[key] = [int(v) for v in out[key]]
+    out["allow_frame_mismatch"] = bool(out["allow_frame_mismatch"])
+    return out
+
+
+# --------------------------------------------------------------------------
+# Rendering (OpenCV)
+# --------------------------------------------------------------------------
+
+def read_video(path):
+    """Decode every frame. Returns (frames [BGR], fps, width, height).
+
+    Sign clips are a few seconds long, so all frames are held in memory.
+    """
+    import cv2
+
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise OverlayError(f"could not open video {path}")
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    frames = []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        frames.append(frame)
+    cap.release()
+    if not frames:
+        raise OverlayError(f"no frames decoded from {path}")
+    return frames, fps, width, height
+
+
+def upscale(frame, scale):
+    import cv2
+
+    if scale == 1:
+        return frame.copy()
+    h, w = frame.shape[:2]
+    return cv2.resize(frame, (w * scale, h * scale), interpolation=cv2.INTER_CUBIC)
+
+
+def _put_text_box(img, lines, origin, font_scale=0.5, color=(255, 255, 255),
+                  bg=(0, 0, 0), alpha=0.6):
+    """Text lines on a semi-transparent box; origin is the box's top-left corner."""
+    import cv2
+
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    sizes = [cv2.getTextSize(t, font, font_scale, 1) for t in lines]
+    line_h = max(s[0][1] + s[1] for s in sizes) + 4
+    box_w = max(s[0][0] for s in sizes) + 8
+    box_h = line_h * len(lines) + 4
+    x, y = origin
+    h, w = img.shape[:2]
+    x = max(0, min(x, w - box_w))
+    y = max(0, min(y, h - box_h))
+    roi = img[y:y + box_h, x:x + box_w]
+    overlay = roi.copy()
+    overlay[:] = bg
+    cv2.addWeighted(overlay, alpha, roi, 1 - alpha, 0, dst=roi)
+    for k, text in enumerate(lines):
+        cv2.putText(img, text, (x + 4, y + (k + 1) * line_h - 2), font, font_scale,
+                    color, 1, cv2.LINE_AA)
+
+
+def draw_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps):
+    """Upscaled copy of ``frame`` with this frame's hand landmarks drawn.
+
+    ``kp_row`` / ``mask_row`` must be row ``index`` of the .npz; only hands
+    with mask 1 are drawn.
+    """
+    import cv2
+
+    src_h, src_w = frame.shape[:2]
+    img = upscale(frame, scale)
+    out_h, out_w = img.shape[:2]
+    hands = present_hands(mask_row, meta)
+    radius = max(2, scale - 1)
+    for name in hands:
+        color = HAND_COLORS[name]
+        px = to_pixels(group_points(kp_row, slices, name)[:, :2], src_w, src_h, scale)
+        pts = [(int(round(x)), int(round(y))) for x, y in px]
+        label_anchor = (pts[HAND_WRIST][0] + radius + 2, pts[HAND_WRIST][1])
+        if draw in ("landmarks", "both"):
+            for a, b in HAND_CONNECTIONS:
+                cv2.line(img, pts[a], pts[b], color, max(1, scale // 2), cv2.LINE_AA)
+            for k, p in enumerate(pts):
+                cv2.circle(img, p, radius + (1 if k == HAND_WRIST else 0), color, -1, cv2.LINE_AA)
+                cv2.circle(img, p, radius + (1 if k == HAND_WRIST else 0), (0, 0, 0), 1, cv2.LINE_AA)
+        if draw in ("bbox", "both"):
+            x0, y0, x1, y1 = hand_bbox(px, BBOX_PAD_PX * scale, out_w, out_h)
+            cv2.rectangle(img, (x0, y0), (x1, y1), color, max(1, scale // 2))
+            label_anchor = (x0, y0 - 18)
+        _put_text_box(img, [HAND_LABELS[name]], label_anchor, font_scale=0.45,
+                      color=color, alpha=0.7)
+    _put_text_box(img, frame_label(index, fps, hands), (4, 4))
+    return img
+
+
+def _caption(img, text, height=26):
+    """Image with a caption strip on top."""
+    import cv2
+
+    strip = np.full((height, img.shape[1], 3), 32, dtype=np.uint8)
+    cv2.putText(strip, text, (6, height - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                (255, 255, 255), 1, cv2.LINE_AA)
+    return np.vstack([strip, img])
+
+
+def contact_sheet(tiles, cols, title=None):
+    """Grid of (index, fps, image) tiles, each captioned with its frame number."""
+    import cv2
+
+    captioned = [_caption(img, f"frame {i}  (t={i / fps:.2f}s)" if fps else f"frame {i}")
+                 for i, fps, img in tiles]
+    h, w = captioned[0].shape[:2]
+    rows = (len(captioned) + cols - 1) // cols
+    gap = 6
+    sheet = np.full((rows * h + (rows + 1) * gap, cols * w + (cols + 1) * gap, 3), 255, np.uint8)
+    for k, img in enumerate(captioned):
+        r, c = divmod(k, cols)
+        y, x = gap + r * (h + gap), gap + c * (w + gap)
+        sheet[y:y + h, x:x + w] = img
+    if title:
+        bar = np.full((34, sheet.shape[1], 3), 255, np.uint8)
+        cv2.putText(bar, title, (gap, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 1, cv2.LINE_AA)
+        sheet = np.vstack([bar, sheet])
+    return sheet
+
+
+def verify_panel(raw_up, overlay, index, scale, records):
+    """Raw (upscaled) frame next to the overlaid frame, with wrist values below."""
+    import cv2
+
+    left = _caption(raw_up, f"frame {index} raw (x{scale})")
+    right = _caption(overlay, f"frame {index} overlay")
+    gap = np.full((left.shape[0], 6, 3), 255, np.uint8)
+    top = np.hstack([left, gap, right])
+    lines = []
+    for rec in records:
+        parts = []
+        for name in ("right_hand", "left_hand"):
+            e = rec[name]
+            parts.append(f"{name} wrist mask={e['mask']}" + (
+                f" norm=({e['norm_xy'][0]:.3f},{e['norm_xy'][1]:.3f}) px=({e['px'][0]:.1f},{e['px'][1]:.1f})"
+                if e["mask"] else " (not drawn)"))
+        mark = ">" if rec["frame"] == index else " "
+        lines.append(f"{mark} frame {rec['frame']:>3}: " + " | ".join(parts))
+    line_h = 20
+    text = np.full((line_h * len(lines) + 10, top.shape[1], 3), 255, np.uint8)
+    for k, line in enumerate(lines):
+        cv2.putText(text, line, (6, (k + 1) * line_h), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                    (0, 0, 0), 1, cv2.LINE_AA)
+    return np.vstack([top, text])
+
+
+def write_video(path, images, fps):
+    import cv2
+
+    h, w = images[0].shape[:2]
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    if not writer.isOpened():
+        raise OverlayError(f"could not open video writer for {path}")
+    for img in images:
+        writer.write(img)
+    writer.release()
+
+
+def write_png(path, img):
+    import cv2
+
+    if not cv2.imwrite(str(path), img):
+        raise OverlayError(f"could not write {path}")
+
+
+# --------------------------------------------------------------------------
+# Run
+# --------------------------------------------------------------------------
+
+def warn(msg, warnings):
+    warnings.append(msg)
+    print(f"WARNING: {msg}", file=sys.stderr)
+
+
+def run(settings, argv_for_record=None):
+    import cv2
+
+    video, npz_path, out_root = Path(settings["video"]), Path(settings["landmarks"]), Path(settings["out"])
+    scale, draw = settings["scale"], settings["draw"]
+    warnings = []
+
+    unsafe = unsafe_output_paths([(out_root, True)])
+    if unsafe:
+        print("WARNING: the output folder is inside the git repository and not gitignored; "
+              f"refusing to write video-derived files there: {unsafe[0]}\n"
+              "Use a folder outside the repository (or a gitignored one such as overlay_out/).",
+              file=sys.stderr)
+        return 2
+
+    if not npz_path.is_file():
+        raise OverlayError(f"landmark file not found: {npz_path}")
+    if not video.is_file():
+        raise OverlayError(f"video not found: {video}")
+
+    keypoints, mask, meta = read_npz(npz_path)
+    check_layout(meta)
+    slices = group_slices(meta)
+    if keypoints.ndim != 2 or keypoints.shape[1] != max(s[1] for s in slices.values()):
+        raise OverlayError(f"keypoints shape {keypoints.shape} does not match the meta layout")
+    if mask.shape[0] != keypoints.shape[0]:
+        raise OverlayError(f"mask has {mask.shape[0]} rows but keypoints has {keypoints.shape[0]}")
+    for name in HAND_GROUPS:
+        if name not in slices:
+            raise OverlayError(f"group {name!r} missing from meta concat_order")
+        mask_column(meta, name)
+
+    name_warning = check_video_name(meta, video)
+    if name_warning:
+        warn(name_warning, warnings)
+
+    frames, video_fps, src_w, src_h = read_video(video)
+    problems = check_frame_counts(len(frames), meta, keypoints.shape[0])
+    if problems:
+        if not settings["allow_frame_mismatch"]:
+            raise OverlayError("frame count mismatch: " + "; ".join(problems)
+                               + " (use --allow-frame-mismatch to draw the overlapping frames only)")
+        for p in problems:
+            warn(p + " (--allow-frame-mismatch: drawing overlapping frames only)", warnings)
+    n = min(len(frames), keypoints.shape[0])
+
+    fps = float(meta.get("source_fps") or video_fps or 25.0)
+    if video_fps and abs(video_fps - fps) > 0.01:
+        warn(f"video reports {video_fps} fps but meta source_fps is {fps}; using meta", warnings)
+    width, height = int(meta.get("width") or src_w), int(meta.get("height") or src_h)
+    if (width, height) != (src_w, src_h):
+        warn(f"meta size {width}x{height} differs from video {src_w}x{src_h}; "
+             "pixel conversion uses the decoded video size", warnings)
+        width, height = src_w, src_h
+
+    sheet_frames = settings["frames"] if settings["frames"] is not None else default_sheet_frames(n)
+    check_frame_indices(sheet_frames, n, "--frames")
+    verify_frames = settings["verify_frames"] or []
+    check_frame_indices(verify_frames, n, "--verify-frames")
+
+    stem = video.stem
+    out_dir = out_root / stem
+    (out_dir / "frames").mkdir(parents=True, exist_ok=True)
+
+    # Frame i of the decoded video gets row i of the .npz (index alignment).
+    overlays = [draw_overlay(frames[i], keypoints[i], mask[i], meta, slices, scale, draw, i, fps)
+                for i in range(n)]
+
+    outputs = {}
+    mp4_path = out_dir / f"{stem}_overlay.mp4"
+    write_video(mp4_path, overlays, fps)
+    outputs["overlay_mp4"] = str(mp4_path)
+
+    frame_pngs = []
+    for i in sheet_frames:
+        p = out_dir / "frames" / f"{stem}_frame_{i:03d}.png"
+        write_png(p, overlays[i])
+        frame_pngs.append(str(p))
+    outputs["frame_pngs"] = frame_pngs
+
+    if sheet_frames:
+        sheet = contact_sheet([(i, fps, overlays[i]) for i in sheet_frames], settings["grid_cols"],
+                              title=f"{video.name}  ({src_w}x{src_h} x{scale}, {fps:g} fps, draw={draw})")
+        sheet_path = out_dir / f"{stem}_contact_sheet.png"
+        write_png(sheet_path, sheet)
+        outputs["contact_sheet"] = str(sheet_path)
+
+    verification = []
+    for i in verify_frames:
+        records = wrist_neighbourhood(keypoints, mask, meta, slices, i, width, height, scale)
+        panel = verify_panel(upscale(frames[i], scale), overlays[i], i, scale, records)
+        p = out_dir / f"{stem}_verify_frame_{i:03d}.png"
+        write_png(p, panel)
+        verification.append({"frame": i, "png": str(p), "wrists": records})
+        print(f"\nVerify frame {i} (t={i / fps:.3f}s), wrists at frames i-1, i, i+1:")
+        print(format_wrist_table(records, i, scale))
+    if verification:
+        vpath = out_dir / f"{stem}_verify.json"
+        with open(vpath, "w", encoding="utf-8") as fh:
+            json.dump({"video": video.name, "scale": scale, "frames": verification}, fh, indent=2)
+        outputs["verify_pngs"] = [v["png"] for v in verification]
+        outputs["verify_json"] = str(vpath)
+
+    hand_frames = {name: int(mask[:n, mask_column(meta, name)].sum()) for name in HAND_GROUPS}
+    record = {
+        "command": " ".join(argv_for_record or [Path(sys.argv[0]).name] + sys.argv[1:]),
+        "video": video.name, "landmarks": npz_path.name,
+        "layout_name": meta.get("layout_name"),
+        "frames_decoded": len(frames), "keypoint_rows": int(keypoints.shape[0]),
+        "meta_frame_count": meta.get("frame_count"), "frames_drawn": n,
+        "fps": fps, "source_size": [src_w, src_h], "scale": scale, "draw": draw,
+        "sheet_frames": sheet_frames, "verify_frames": verify_frames,
+        "frames_with_hand_drawn": hand_frames,
+        "warnings": warnings, "outputs": outputs,
+        "sb50_meta": {k: meta.get(k) for k in ("created_at", "holistic_settings", "versions")},
+        "versions": {"python": platform.python_version(), "opencv": cv2.__version__,
+                     "numpy": np.__version__},
+        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+    }
+    run_path = out_dir / f"{stem}_run.json"
+    with open(run_path, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, ensure_ascii=False)
+
+    print(f"\n{video.name}: drew {n} frames "
+          f"(left_hand in {hand_frames['left_hand']}, right_hand in {hand_frames['right_hand']}); "
+          f"{len(warnings)} warning(s)")
+    print(f"Overlay video:  {mp4_path}")
+    if "contact_sheet" in outputs:
+        print(f"Contact sheet:  {outputs['contact_sheet']}")
+    for p in outputs.get("verify_pngs", []):
+        print(f"Verify PNG:     {p}")
+    print(f"Run record:     {run_path}")
+    return 0
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Draw SB-50 hand landmarks on the matching video frames (SB-61)")
+    ap.add_argument("--config", help="JSON file with any of: " + ", ".join(CONFIG_KEYS)
+                    + " (command-line values take precedence)")
+    ap.add_argument("--video", help="source video file")
+    ap.add_argument("--landmarks", help="SB-50 .npz file for the same video")
+    ap.add_argument("--out", help="output folder (a <video stem>/ subfolder is created)")
+    ap.add_argument("--scale", type=int, help=f"integer upscaling factor (default {DEFAULT_SCALE})")
+    ap.add_argument("--frames", type=int, nargs="+",
+                    help="frame indices for the PNGs and contact sheet "
+                         f"(default {DEFAULT_SHEET_FRAMES} evenly spaced frames)")
+    ap.add_argument("--draw", choices=DRAW_MODES, help="what to draw (default both)")
+    ap.add_argument("--verify-frames", dest="verify_frames", type=int, nargs="+",
+                    help="frames for the raw-vs-overlay check and wrist printout (e.g. 10 18)")
+    ap.add_argument("--grid-cols", dest="grid_cols", type=int,
+                    help=f"contact sheet columns (default {DEFAULT_GRID_COLS})")
+    ap.add_argument("--allow-frame-mismatch", dest="allow_frame_mismatch", action="store_true",
+                    help="warn instead of failing when video and .npz frame counts differ")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        cfg = load_config(args.config) if args.config else None
+        settings = merge_settings(args, cfg)
+        return run(settings)
+    except (OverlayError, OSError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

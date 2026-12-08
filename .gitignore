@@ -18,4 +18,10 @@ __pycache__/
 landmarks_out/
 *.npz
 data/local/
+
+# SB-61: landmark overlay outputs (annotated MP4s and frame PNGs drawn on
+# dataset videos). Videos and their derived overlays are never committed.
+*.mp4
+overlay_out/
+sb61_out/
 .pytest_cache/
