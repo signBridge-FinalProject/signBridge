@@ -180,10 +180,12 @@ def default_sheet_frames(n, count=DEFAULT_SHEET_FRAMES):
     return sorted({int(round(v)) for v in np.linspace(0, n - 1, min(count, n))})
 
 
-def check_frame_indices(indices, n, option):
-    bad = [i for i in indices if i < 0 or i >= n]
+def check_frame_indices(indices, n_drawn, option):
+    """Every index must be a frame that is actually drawn: 0 <= i < n_drawn."""
+    bad = [i for i in indices if i < 0 or i >= n_drawn]
     if bad:
-        raise OverlayError(f"{option} {bad} out of range; valid frames are 0..{n - 1}")
+        raise OverlayError(f"{option} {bad} out of range; only frames 0..{n_drawn - 1} "
+                           f"are drawn in this run")
 
 
 def wrist_record(keypoints, mask, meta, slices, index, width, height, scale):
@@ -203,11 +205,11 @@ def wrist_record(keypoints, mask, meta, slices, index, width, height, scale):
     return rec
 
 
-def wrist_neighbourhood(keypoints, mask, meta, slices, index, width, height, scale):
-    """Wrist records for frames index-1, index, index+1 (clamped to the clip)."""
-    n = keypoints.shape[0]
+def wrist_neighbourhood(keypoints, mask, meta, slices, index, n_drawn, width, height, scale):
+    """Wrist records for frames index-1, index, index+1, clipped to the drawn
+    frames [0, n_drawn - 1]. A frame that was not drawn is never reported."""
     return [wrist_record(keypoints, mask, meta, slices, j, width, height, scale)
-            for j in (index - 1, index, index + 1) if 0 <= j < n]
+            for j in (index - 1, index, index + 1) if 0 <= j < n_drawn]
 
 
 def format_wrist_table(records, centre, scale):
@@ -630,6 +632,8 @@ def run(settings):
                                + " (use --allow-frame-mismatch to draw the overlapping frames only)")
         for p in problems:
             warn(p + " (--allow-frame-mismatch: drawing overlapping frames only)", warnings)
+    # Only frames that exist in both the video and the .npz are drawn; every
+    # index used below (sheet, verify, neighbourhood) stays inside [0, n_drawn-1].
     n_drawn = min(frames_decoded, landmark_rows)
 
     fps = float(meta.get("source_fps") or video_fps or 25.0)
@@ -658,8 +662,15 @@ def run(settings):
             print(f"  {resolved}  (checkout: {root})", file=sys.stderr)
         print("Use an output folder outside any checkout, or a gitignored one.", file=sys.stderr)
         return 2
+    if run_dir.exists() or run_dir.is_symlink():
+        raise OverlayError(f"run directory already exists: {run_dir}; "
+                           "each run needs a new run directory (choose another --run-id)")
 
-    run_dir.mkdir(parents=True, exist_ok=False)
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        run_dir.mkdir(exist_ok=False)
+    except FileExistsError:
+        raise OverlayError(f"run directory already exists: {run_dir}") from None
     if sheet_frames:
         (run_dir / "frames").mkdir(exist_ok=False)
 
@@ -677,29 +688,36 @@ def run(settings):
 
     verification = []
     for i, p in zip(verify_frames, files.get("verify_pngs", [])):
-        records = wrist_neighbourhood(keypoints, mask, meta, slices, i, width, height, scale)
+        records = wrist_neighbourhood(keypoints, mask, meta, slices, i, n_drawn,
+                                      width, height, scale)
         write_png(p, verify_panel(upscale(frames[i], scale), overlays[i], i, scale, records))
         verification.append({"frame": i, "png": p.name, "wrists": records})
-        print(f"\nVerify frame {i} (t={i / fps:.3f}s), wrists at frames i-1, i, i+1:")
+        print(f"\nVerify frame {i} (t={i / fps:.3f}s), wrists at frames i-1, i, i+1 "
+              f"(drawn frames 0..{n_drawn - 1}):")
         print(format_wrist_table(records, i, scale))
     if verification:
         with files["verify_json"].open("w", encoding="utf-8") as fh:
-            json.dump({"video": video.name, "scale": scale, "frames": verification}, fh, indent=2)
+            json.dump({"video": video.name, "run_id": run_id, "scale": scale,
+                       "n_drawn": n_drawn, "frames": verification}, fh, indent=2)
 
-    outputs = {k: ([str(p) for p in v] if isinstance(v, list) else str(v))
-               for k, v in files.items()}
+    def rel(p):
+        return p.relative_to(run_dir).as_posix()
+
+    artifacts = {k: ([rel(p) for p in v] if isinstance(v, list) else rel(v))
+                 for k, v in files.items()}
     hand_frames = {name: int(mask[:n_drawn, mask_column(meta, name)].sum()) for name in HAND_GROUPS}
     record = {
         "command": " ".join([Path(sys.argv[0]).name] + sys.argv[1:]),
         "run_id": run_id, "run_dir": str(run_dir),
         "video": video.name, "landmarks": npz_path.name,
         "layout_name": meta.get("layout_name"),
-        "frames_decoded": frames_decoded, "keypoint_rows": landmark_rows,
-        "meta_frame_count": meta.get("frame_count"), "frames_drawn": n_drawn,
+        "frames_decoded": frames_decoded, "landmark_rows": landmark_rows,
+        "meta_frame_count": meta.get("frame_count"), "n_drawn": n_drawn,
         "fps": fps, "source_size": [src_w, src_h], "scale": scale, "draw": draw,
         "sheet_frames": sheet_frames, "verify_frames": verify_frames,
         "frames_with_hand_drawn": hand_frames,
-        "warnings": warnings, "outputs": outputs,
+        "warnings": warnings,
+        "artifacts": artifacts,
         "sb50_meta": {k: meta.get(k) for k in ("created_at", "holistic_settings", "versions")},
         "versions": {"python": platform.python_version(), "opencv": cv2.__version__,
                      "numpy": np.__version__},

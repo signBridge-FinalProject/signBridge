@@ -242,7 +242,7 @@ def test_wrist_neighbourhood_reports_i_minus_1_to_i_plus_1():
     kp, mask = make_landmarks()
     meta = make_meta()
     s = vl.group_slices(meta)
-    recs = vl.wrist_neighbourhood(kp, mask, meta, s, 2, W, H, 4)
+    recs = vl.wrist_neighbourhood(kp, mask, meta, s, 2, N_FRAMES, W, H, 4)
     assert [r["frame"] for r in recs] == [1, 2, 3]
     for r in recs:
         cx, cy = square_centre(r["frame"])
@@ -250,7 +250,7 @@ def test_wrist_neighbourhood_reports_i_minus_1_to_i_plus_1():
         assert r["right_hand"]["px"] == pytest.approx([cx, cy], abs=0.05)
         assert r["right_hand"]["px_scaled"] == pytest.approx([4 * cx, 4 * cy], abs=0.2)
         assert r["left_hand"]["mask"] == 0
-    first = vl.wrist_neighbourhood(kp, mask, meta, s, 0, W, H, 4)
+    first = vl.wrist_neighbourhood(kp, mask, meta, s, 0, N_FRAMES, W, H, 4)
     assert [r["frame"] for r in first] == [0, 1]
 
 
@@ -310,7 +310,7 @@ def test_full_run_writes_outputs(clip, tmp_path, cv2):
     assert (d / "synthetic_contact_sheet.png").is_file()
     assert (d / "synthetic_verify_frame_002.png").is_file()
     rec = json.loads((d / "synthetic_run.json").read_text(encoding="utf-8"))
-    assert rec["frames_drawn"] == N_FRAMES and rec["warnings"] == []
+    assert rec["n_drawn"] == N_FRAMES and rec["warnings"] == []
     assert rec["frames_with_hand_drawn"] == {"left_hand": 0, "right_hand": N_FRAMES}
     ver = json.loads((d / "synthetic_verify.json").read_text(encoding="utf-8"))
     assert [r["frame"] for r in ver["frames"][0]["wrists"]] == [1, 2, 3]
@@ -332,7 +332,7 @@ def test_frame_count_mismatch_fails_unless_allowed(tmp_path, cv2, capsys):
     assert run_cli("--video", video, "--landmarks", npz, "--out", out,
                    "--run-id", RUN, "--allow-frame-mismatch") == 0
     rec = json.loads((run_dir(out) / "synthetic_run.json").read_text(encoding="utf-8"))
-    assert rec["frames_drawn"] == N_FRAMES - 1 and len(rec["warnings"]) == 2
+    assert rec["n_drawn"] == N_FRAMES - 1 and len(rec["warnings"]) == 2
 
 
 def test_wrong_layout_and_name_mismatch(clip, tmp_path, capsys):
@@ -466,3 +466,84 @@ def test_gitignored_destination_inside_checkout_is_allowed(clip, tmp_path):
     out = checkout / "overlay_out"
     assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN) == 0
     assert (run_dir(out) / "synthetic_overlay.mp4").is_file()
+
+
+# --- review item 2: drawn frames only, one directory per run ------------------
+
+def test_verification_never_reports_undrawn_frames(tmp_path, cv2, monkeypatch):
+    """Reviewer case: 6 video frames, 7 rows, --allow-frame-mismatch, verify 5."""
+    video, npz = mismatch_clip(tmp_path, cv2, frames=6, rows=7)
+    panel_records = []
+    original = vl.verify_panel
+
+    def capture(raw_up, overlay, index, scale, records):
+        panel_records.append([r["frame"] for r in records])
+        return original(raw_up, overlay, index, scale, records)
+
+    monkeypatch.setattr(vl, "verify_panel", capture)
+    out = tmp_path / "out"
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN,
+                   "--allow-frame-mismatch", "--verify-frames", 5) == 0
+    assert panel_records == [[4, 5]]
+    d = run_dir(out)
+    ver = json.loads((d / "synthetic_verify.json").read_text(encoding="utf-8"))
+    assert [r["frame"] for r in ver["frames"][0]["wrists"]] == [4, 5]
+    assert ver["n_drawn"] == 6
+    rec = json.loads((d / "synthetic_run.json").read_text(encoding="utf-8"))
+    assert (rec["n_drawn"], rec["frames_decoded"], rec["landmark_rows"]) == (6, 6, 7)
+    assert all(i <= 5 for i in rec["sheet_frames"] + rec["verify_frames"])
+
+
+def test_verify_frame_beyond_drawn_frames_is_error(tmp_path, cv2, capsys):
+    video, npz = mismatch_clip(tmp_path, cv2, frames=6, rows=7)
+    out = tmp_path / "out"
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out,
+                   "--allow-frame-mismatch", "--verify-frames", 6) == 1
+    err = capsys.readouterr().err
+    assert "out of range" in err and "0..5" in err
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out,
+                   "--allow-frame-mismatch", "--frames", 0, 6) == 1
+    assert not out.exists()
+
+
+def test_each_run_gets_its_own_directory(clip, tmp_path):
+    video, npz, _, _ = clip
+    out = tmp_path / "out"
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--verify-frames", 2) == 0
+    first_dirs = list((out / "synthetic").iterdir())
+    assert len(first_dirs) == 1
+    first = first_dirs[0]
+    first_state = snapshot(first)
+    assert any("verify" in k for k in first_state)
+
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out) == 0
+    dirs = sorted((out / "synthetic").iterdir())
+    assert len(dirs) == 2
+    second = next(d for d in dirs if d != first)
+    assert not any("verify" in p.name for p in second.rglob("*"))
+    assert snapshot(first) == first_state  # first run untouched
+
+
+def test_existing_run_directory_is_refused(clip, tmp_path, capsys):
+    video, npz, _, _ = clip
+    out = tmp_path / "out"
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN) == 0
+    before = snapshot(tmp_path)
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert snapshot(tmp_path) == before
+
+
+def test_run_record_lists_every_artifact(clip, tmp_path):
+    video, npz, _, _ = clip
+    out = tmp_path / "out"
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN,
+                   "--frames", 0, 3, "--verify-frames", 1, 4) == 0
+    d = run_dir(out)
+    rec = json.loads((d / "synthetic_run.json").read_text(encoding="utf-8"))
+    listed = []
+    for value in rec["artifacts"].values():
+        listed.extend(value if isinstance(value, list) else [value])
+    on_disk = [p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()]
+    assert sorted(listed) == sorted(on_disk)
+    assert Path(rec["run_dir"]) == d and rec["run_id"] == RUN
