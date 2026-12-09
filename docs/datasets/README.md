@@ -11,5 +11,6 @@ Index of the dataset documents for SignBridge-TR. Dataset files (videos, label f
 | [SB-48](https://el-dili.atlassian.net/browse/SB-48) | [SB-48_Coverage_Audit.md](SB-48_Coverage_Audit.md), evidence in [SB-48/](SB-48/) | Scenario coverage audit against the AUTSL class list |
 | [SB-60](https://el-dili.atlassian.net/browse/SB-60) | [SB-60_MVP_Vocabulary_and_Pilot_Proposal.md](SB-60_MVP_Vocabulary_and_Pilot_Proposal.md), evidence in [SB-60/](SB-60/) | Proposal for the demo scenario, the three-class Sprint 5 recognition pilot and a candidate MVP vocabulary, with decision status |
 | [SB-61](https://el-dili.atlassian.net/browse/SB-61) | [SB-61_Landmark_Overlay.md](SB-61_Landmark_Overlay.md) | Hand landmark overlay for one video and its SB-50 `.npz`, frame-alignment check, rerun commands and limitations |
+| [SB-66](https://el-dili.atlassian.net/browse/SB-66) | [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md) | Missing-hand states and events, no-stale and resume checks, synthetic fixture, expected-vs-observed demo and teammate reproduction checklist |
 
 Order of the AUTSL records: access (SB-16) → verification (SB-46) → exploration summary (SB-12/SB-52) → coverage (SB-48) → MVP and pilot proposal (SB-60).

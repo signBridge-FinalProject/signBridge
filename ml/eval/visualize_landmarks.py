@@ -8,12 +8,22 @@ directory ``<out>/<clip stem>/<run id>/``:
 - a contact sheet PNG and one PNG per selected frame,
 - optionally, for ``--verify-frames``, a raw-vs-overlay PNG per frame and the
   wrist coordinates and masks at frames i-1, i, i+1 (printed and saved as JSON),
-- a run record JSON listing the checks, warnings and every file of the run.
+- a run record JSON listing the checks, warnings and every file of the run,
+- (SB-66) a per-frame render log ``hand_states.csv``, ``transitions.json`` with
+  every lost / restored / first_detection event and the no-stale and resume
+  checks, optionally a PNG per event (``--verify-transitions``) and an
+  expected-vs-observed report (``--expect``).
 
 Alignment is by frame index only: ``keypoints[i]`` is drawn on the i-th decoded
-frame. Timestamps are only used for the on-frame label (t = i / source_fps).
+frame. Timestamps are only used for the label (t = i / source_fps).
 A hand is drawn only when its mask value is 1; zero-filled hands (mask 0) are
-never drawn. Fuller missing-hand handling is out of scope here (SB-66).
+never drawn, and each hand is handled independently. Drawing is stateless per
+frame: what is drawn on frame i depends only on keypoints[i] and mask[i]. The
+label (frame, time and each hand's state or event) is drawn in a band above the
+frame, so it never covers the image; the output is BAND_HEIGHT pixels taller
+than the upscaled video. Exit codes: 0 OK, 1 input error, 2 output refused by
+the repository guard, 3 a no-stale, resume or expected-vs-observed check failed
+(all outputs are still written).
 
 Before anything is created, every destination of the run is resolved
 (symlinks followed) and the run is refused if any of them lies inside a git
@@ -28,10 +38,11 @@ Usage:
         --landmarks VIDEO.npz --out OUT_DIR [--scale 4] \
         [--frames 8 10 13 ...] [--draw both] [--verify-frames 10 18] \
         [--grid-cols 4] [--allow-frame-mismatch] [--run-id ID] \
-        [--config overlay.json]
+        [--verify-transitions] [--expect EXPECTED.json] [--config overlay.json]
 """
 
 import argparse
+import csv
 import datetime as dt
 import json
 import platform
@@ -43,11 +54,23 @@ from pathlib import Path
 
 import numpy as np
 
+import hand_states as hs
 from extract_landmarks import read_npz
 from landmark_layout import HAND_CONNECTIONS, HAND_WRIST
 
 EXPECTED_LAYOUT = "legacy_holistic_543"
-HAND_GROUPS = ("left_hand", "right_hand")
+HAND_GROUPS = hs.HAND_GROUPS
+EXIT_CHECK_FAILED = 3
+
+# Label band above every overlay frame (SB-66): one line for frame and time,
+# one line per hand. Fixed height so every output frame has the same size.
+BAND_LINE_H = 18
+BAND_HEIGHT = BAND_LINE_H * (1 + 2) + 8
+BAND_FONT_SCALE = 0.45
+
+HAND_STATES_CSV_COLUMNS = ("frame", "time_s", "hand", "mask", "state", "event", "drawn",
+                           "bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1",
+                           "wrist_x", "wrist_y", "stale_pixels")
 DRAW_MODES = ("landmarks", "bbox", "both")
 DEFAULT_SCALE = 4
 DEFAULT_GRID_COLS = 4
@@ -63,12 +86,16 @@ HAND_COLORS = {"left_hand": (0, 165, 255),    # orange
                "right_hand": (255, 191, 0)}   # blue
 HAND_LABELS = {"left_hand": "left_hand", "right_hand": "right_hand"}
 
-CONFIG_PATH_KEYS = ("video", "landmarks", "out")
+CONFIG_PATH_KEYS = ("video", "landmarks", "out")       # required paths
+CONFIG_OPTIONAL_PATH_KEYS = ("expect",)                # optional paths (SB-66)
+CONFIG_BOOL_KEYS = ("allow_frame_mismatch", "verify_transitions")
 CONFIG_KEYS = CONFIG_PATH_KEYS + ("scale", "frames", "draw", "verify_frames",
-                                  "grid_cols", "allow_frame_mismatch", "run_id")
+                                  "grid_cols", "allow_frame_mismatch", "run_id",
+                                  "verify_transitions", "expect")
 DEFAULTS = {"scale": DEFAULT_SCALE, "frames": None, "draw": "both",
             "verify_frames": None, "grid_cols": DEFAULT_GRID_COLS,
-            "allow_frame_mismatch": False, "run_id": None}
+            "allow_frame_mismatch": False, "run_id": None,
+            "verify_transitions": False, "expect": None}
 
 
 class OverlayError(Exception):
@@ -139,11 +166,19 @@ def present_hands(mask_row, meta):
     return [name for name in HAND_GROUPS if int(mask_row[mask_column(meta, name)]) == 1]
 
 
-def frame_label(index, fps, hands):
-    """Corner text lines: frame index, time in seconds and the drawn hands."""
+def frame_label(index, fps, hands, states=None):
+    """Label lines: frame index and time, then the hands.
+
+    With ``states`` ({hand: (state, event)}, SB-66) there is one line per hand
+    showing its event on event frames and its state otherwise, e.g.
+    "right_hand: restored", "left_hand: missing". Without it (SB-61 form) the
+    drawn hands are listed on one line.
+    """
     t = index / fps if fps else 0.0
-    return [f"frame {index}  t={t:.3f}s",
-            "hands: " + (", ".join(hands) if hands else "none")]
+    first = f"frame {index}  t={t:.3f}s"
+    if states is None:
+        return [first, "hands: " + (", ".join(hands) if hands else "none")]
+    return [first] + [f"{name}: {hs.label_text(*states[name])}" for name in HAND_GROUPS]
 
 
 def check_layout(meta):
@@ -238,7 +273,7 @@ def _is_int(value):
 
 def _check_config_value(key, value):
     """Raise OverlayError unless ``value`` has the exact JSON type ``key`` needs."""
-    if key in CONFIG_PATH_KEYS:
+    if key in CONFIG_PATH_KEYS + CONFIG_OPTIONAL_PATH_KEYS:
         ok, want = isinstance(value, str) and value.strip() != "", "a non-empty string path"
     elif key in ("scale", "grid_cols"):
         ok, want = _is_int(value) and value >= 1, "a positive integer"
@@ -248,7 +283,7 @@ def _check_config_value(key, value):
         want = "a non-empty list of non-negative integers"
     elif key == "draw":
         ok, want = value in DRAW_MODES and isinstance(value, str), f"one of {list(DRAW_MODES)}"
-    elif key == "allow_frame_mismatch":
+    elif key in CONFIG_BOOL_KEYS:
         ok, want = isinstance(value, bool), "a JSON boolean (true or false, without quotes)"
     elif key == "run_id":
         ok, want = isinstance(value, str) and is_safe_name(value), \
@@ -275,7 +310,7 @@ def load_config(path):
         raise OverlayError(f"config {path}: unknown keys {unknown}; allowed: {list(CONFIG_KEYS)}")
     for key, value in cfg.items():
         _check_config_value(key, value)
-    for key in CONFIG_PATH_KEYS:
+    for key in CONFIG_PATH_KEYS + CONFIG_OPTIONAL_PATH_KEYS:
         if key in cfg:
             p = Path(cfg[key]).expanduser()
             cfg[key] = p if p.is_absolute() else (path.parent / p).resolve()
@@ -288,7 +323,7 @@ def merge_settings(args, cfg=None):
     out = {}
     for key in CONFIG_KEYS:
         cli = getattr(args, key, None)
-        if key == "allow_frame_mismatch":
+        if key in CONFIG_BOOL_KEYS:
             cli = True if cli else None
         if cli is not None:
             out[key] = cli
@@ -315,6 +350,8 @@ def merge_settings(args, cfg=None):
         if out[key] is not None:
             out[key] = [int(v) for v in out[key]]
     out["allow_frame_mismatch"] = bool(out["allow_frame_mismatch"])
+    out["verify_transitions"] = bool(out["verify_transitions"])
+    out["expect"] = Path(out["expect"]) if out["expect"] else None
     return out
 
 
@@ -339,11 +376,18 @@ def new_run_id():
     return f"{stamp}-{secrets.token_hex(3)}"
 
 
-def plan_outputs(out_root, stem, run_id, sheet_frames, verify_frames):
+def transition_png_name(stem, event):
+    return f"{stem}_{event['hand']}_{event['event']}_{event['frame']:03d}.png"
+
+
+def plan_outputs(out_root, stem, run_id, sheet_frames, verify_frames,
+                 transition_events=None, expect=False):
     """Every directory and file this run will create, before anything is written.
 
     Returns (run_dir, dirs, files) where ``files`` maps an artifact name to a
-    path (or a list of paths for frame and verify PNGs).
+    path (or a list of paths for frame, verify and transition PNGs).
+    ``transition_events`` (SB-66) are the events to draw a panel for (only
+    with --verify-transitions); ``expect`` adds the expected-vs-observed report.
     """
     run_dir = Path(out_root) / stem / run_id
     dirs = [Path(out_root), Path(out_root) / stem, run_dir]
@@ -357,6 +401,15 @@ def plan_outputs(out_root, stem, run_id, sheet_frames, verify_frames):
         files["verify_pngs"] = [run_dir / f"{stem}_verify_frame_{i:03d}.png"
                                 for i in verify_frames]
         files["verify_json"] = run_dir / f"{stem}_verify.json"
+    files["hand_states_csv"] = run_dir / f"{stem}_hand_states.csv"
+    files["transitions_json"] = run_dir / f"{stem}_transitions.json"
+    if transition_events:
+        dirs.append(run_dir / "transitions")
+        files["transition_pngs"] = [run_dir / "transitions" / transition_png_name(stem, e)
+                                    for e in transition_events]
+    if expect:
+        files["expected_vs_observed_md"] = run_dir / f"{stem}_expected_vs_observed.md"
+        files["expected_vs_observed_json"] = run_dir / f"{stem}_expected_vs_observed.json"
     files["run_json"] = run_dir / f"{stem}_run.json"
     return run_dir, dirs, files
 
@@ -507,20 +560,61 @@ def _put_text_box(img, lines, origin, font_scale=0.5, color=(255, 255, 255),
                     color, 1, cv2.LINE_AA)
 
 
-def draw_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps):
-    """Upscaled copy of ``frame`` with this frame's hand landmarks drawn.
+def mask_states(mask_row, meta):
+    """{hand: (state, "")} from one mask row, for callers without event history."""
+    return {name: (hs.VISIBLE if int(mask_row[mask_column(meta, name)]) == 1 else hs.MISSING, "")
+            for name in HAND_GROUPS}
 
-    ``kp_row`` / ``mask_row`` must be row ``index`` of the .npz; only hands
-    with mask 1 are drawn.
+
+def label_band(width, lines):
+    """Fixed-height dark band with the label lines, placed above the frame.
+
+    Text is white for a visible hand (and the frame line) and grey for a
+    missing one; hand colours are not used, so the band never contains
+    hand-coloured pixels.
+    """
+    import cv2
+
+    band = np.full((BAND_HEIGHT, width, 3), 24, np.uint8)
+    for k, text in enumerate(lines):
+        dim = text.endswith(": " + hs.MISSING) or text.endswith(": " + hs.LOST)
+        cv2.putText(band, text, (6, (k + 1) * BAND_LINE_H), cv2.FONT_HERSHEY_SIMPLEX,
+                    BAND_FONT_SCALE, (150, 150, 150) if dim else (255, 255, 255), 1, cv2.LINE_AA)
+    return band
+
+
+def with_band(img, text=None):
+    """``img`` with a band of BAND_HEIGHT on top (blank, or one caption line)."""
+    return np.vstack([label_band(img.shape[1], [text] if text else []), img])
+
+
+def render_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps, states=None):
+    """Draw one frame. Returns (image, records).
+
+    ``image`` is the label band stacked on the upscaled frame with this frame's
+    hands drawn. Only ``kp_row`` and ``mask_row`` (row ``index`` of the .npz)
+    decide what is drawn; ``states`` ({hand: (state, event)}) only changes the
+    label text. Each hand with mask 1 is drawn on its own; a hand with mask 0
+    gets no drawing of any kind.
+
+    ``records[hand]`` describes what the renderer actually drew, measured from
+    the pixels that drawing this hand changed (frame coordinates, band
+    excluded): ``drawn``, ``bbox`` (x0, y0, x1, y1 inclusive, or None),
+    ``wrist`` (pixel the wrist marker was drawn at, or None) and ``changed``
+    (bool mask of the changed pixels, or None).
     """
     import cv2
 
     src_h, src_w = frame.shape[:2]
     img = upscale(frame, scale)
     out_h, out_w = img.shape[:2]
-    hands = present_hands(mask_row, meta)
     radius = max(2, scale - 1)
-    for name in hands:
+    records = {}
+    for name in HAND_GROUPS:
+        records[name] = {"drawn": False, "bbox": None, "wrist": None, "changed": None}
+        if int(mask_row[mask_column(meta, name)]) != 1:
+            continue
+        before = img.copy()
         color = HAND_COLORS[name]
         px = to_pixels(group_points(kp_row, slices, name)[:, :2], src_w, src_h, scale)
         pts = [(int(round(x)), int(round(y))) for x, y in px]
@@ -537,8 +631,23 @@ def draw_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps)
             label_anchor = (x0, y0 - 18)
         _put_text_box(img, [HAND_LABELS[name]], label_anchor, font_scale=0.45,
                       color=color, alpha=0.7)
-    _put_text_box(img, frame_label(index, fps, hands), (4, 4))
-    return img
+        changed = np.any(img != before, axis=2)
+        if changed.any():
+            ys, xs = np.nonzero(changed)
+            records[name] = {"drawn": True,
+                             "bbox": (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())),
+                             "wrist": pts[HAND_WRIST], "changed": changed}
+    if states is None:
+        states = mask_states(mask_row, meta)
+    hands = [name for name in HAND_GROUPS if records[name]["drawn"]]
+    band = label_band(out_w, frame_label(index, fps, hands, states))
+    return np.vstack([band, img]), records
+
+
+def draw_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps, states=None):
+    """Image only (label band + upscaled frame with this frame's hands drawn)."""
+    return render_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps,
+                          states)[0]
 
 
 def _caption(img, text, height=26):
@@ -576,7 +685,7 @@ def verify_panel(raw_up, overlay, index, scale, records):
     """Raw (upscaled) frame next to the overlaid frame, with wrist values below."""
     import cv2
 
-    left = _caption(raw_up, f"frame {index} raw (x{scale})")
+    left = _caption(with_band(raw_up), f"frame {index} raw (x{scale})")
     right = _caption(overlay, f"frame {index} overlay")
     gap = np.full((left.shape[0], 6, 3), 255, np.uint8)
     top = np.hstack([left, gap, right])
@@ -596,6 +705,63 @@ def verify_panel(raw_up, overlay, index, scale, records):
         cv2.putText(text, line, (6, (k + 1) * line_h), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
                     (0, 0, 0), 1, cv2.LINE_AA)
     return np.vstack([top, text])
+
+
+def transition_panel(event, panels, scale):
+    """Frames i-1 and i (raw and overlay, upscaled) for one event, labelled.
+
+    ``panels`` is [(frame index, raw_up, overlay)] for the frames to show,
+    already bounded to the drawn frames (only frame i when i is 0).
+    """
+    import cv2
+
+    rows = []
+    for index, raw_up, overlay in panels:
+        role = "event frame" if index == event["frame"] else "previous frame"
+        left = _caption(with_band(raw_up), f"frame {index} raw (x{scale})  [{role}]")
+        right = _caption(overlay, f"frame {index} overlay")
+        gap = np.full((left.shape[0], 6, 3), 255, np.uint8)
+        rows.append(np.hstack([left, gap, right]))
+    sep = np.full((6, rows[0].shape[1], 3), 255, np.uint8)
+    body = rows[0] if len(rows) == 1 else np.vstack([rows[0], sep, rows[1]])
+    title = (f"{event['hand']} {event['event']} at frame {event['frame']}"
+             + (f"  (shown: frames {event['frame'] - 1} and {event['frame']})"
+                if len(panels) == 2 else "  (first frame of the clip; no previous frame)"))
+    bar = np.full((34, body.shape[1], 3), 255, np.uint8)
+    cv2.putText(bar, title, (6, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 1, cv2.LINE_AA)
+    return np.vstack([bar, body])
+
+
+# --------------------------------------------------------------------------
+# No-stale and resume checks (SB-66; numpy only)
+# --------------------------------------------------------------------------
+
+def stale_pixel_count(overlay_frame, raw_up, bbox, exclude=None):
+    """Pixels inside ``bbox`` where the overlay differs from the upscaled raw frame.
+
+    ``overlay_frame`` is the overlay without the label band. ``exclude`` is a
+    bool mask of pixels to ignore (the other hand's drawing on this frame).
+    """
+    x0, y0, x1, y1 = bbox
+    diff = np.any(overlay_frame[y0:y1 + 1, x0:x1 + 1] != raw_up[y0:y1 + 1, x0:x1 + 1], axis=2)
+    if exclude is not None:
+        diff &= ~exclude[y0:y1 + 1, x0:x1 + 1]
+    return int(diff.sum())
+
+
+def expected_wrist_px(kp_row, slices, name, src_w, src_h, scale):
+    """Wrist pixel of ``name`` computed directly from this frame's keypoints."""
+    xy = group_points(kp_row, slices, name)[HAND_WRIST, :2]
+    x, y = to_pixels(xy[None, :], src_w, src_h, scale)[0]
+    return (int(round(x)), int(round(y)))
+
+
+def write_hand_states_csv(path, rows):
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=HAND_STATES_CSV_COLUMNS)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow({k: r[k] for k in HAND_STATES_CSV_COLUMNS})
 
 
 def write_video(path, images, fps):
@@ -686,8 +852,24 @@ def run(settings):
     verify_frames = settings["verify_frames"] or []
     check_frame_indices(verify_frames, n_drawn, "--verify-frames")
 
+    # SB-66: per-hand states and events of the drawn frames, from the mask only.
+    states = hs.states_by_hand(mask, meta, n_drawn)
+    events = hs.transition_events(states)
+    expected_doc = None
+    if settings.get("expect"):
+        expected_doc = hs.load_expected(settings["expect"])
+        if expected_doc["n_frames"] != n_drawn:
+            raise OverlayError(f"expected file has {expected_doc['n_frames']} frames but this "
+                               f"run draws {n_drawn} frames")
+        if expected_doc["video"] != video.name:
+            raise OverlayError(f"expected file is for {expected_doc['video']!r} but --video is "
+                               f"{video.name!r}")
+
     # Plan and check every destination before creating anything.
-    run_dir, dirs, files = plan_outputs(out_root, stem, run_id, sheet_frames, verify_frames)
+    run_dir, dirs, files = plan_outputs(
+        out_root, stem, run_id, sheet_frames, verify_frames,
+        transition_events=events if settings.get("verify_transitions") else None,
+        expect=expected_doc is not None)
     unsafe = unsafe_destinations(planned_destinations(dirs, files))
     if unsafe:
         print("ERROR: refusing to write video-derived files inside a git working tree "
@@ -708,10 +890,72 @@ def run(settings):
         raise OverlayError(f"run directory already exists: {run_dir}") from None
     if sheet_frames:
         (run_dir / "frames").mkdir(exist_ok=False)
+    if "transition_pngs" in files:
+        (run_dir / "transitions").mkdir(exist_ok=False)
 
     # Frame i of the decoded video gets row i of the .npz (index alignment).
-    overlays = [draw_overlay(frames[i], keypoints[i], mask[i], meta, slices, scale, draw, i, fps)
-                for i in range(n_drawn)]
+    # The checks below only read what the renderer reports; they never feed
+    # anything back into the drawing of a later frame.
+    overlays, state_rows, records_by_frame = [], [], []
+    last_drawn = {name: None for name in HAND_GROUPS}  # (frame, bbox, wrist) of last drawing
+    stale_checked, stale_failures, drawn_while_missing, visible_not_drawn = 0, [], [], []
+    event_checks = {}
+    for i in range(n_drawn):
+        frame_states = {name: states[name][i] for name in HAND_GROUPS}
+        img, recs = render_overlay(frames[i], keypoints[i], mask[i], meta, slices, scale, draw,
+                                   i, fps, frame_states)
+        overlays.append(img)
+        frame_img = img[BAND_HEIGHT:]
+        raw_up = None
+        for name in HAND_GROUPS:
+            other = HAND_GROUPS[1 - HAND_GROUPS.index(name)]
+            state, event = frame_states[name]
+            r = recs[name]
+            stale = None
+            if state == hs.MISSING:
+                if r["drawn"]:
+                    drawn_while_missing.append({"frame": i, "hand": name})
+                if last_drawn[name] is not None:
+                    if raw_up is None:
+                        raw_up = upscale(frames[i], scale)
+                    stale = stale_pixel_count(frame_img, raw_up, last_drawn[name][1],
+                                              recs[other]["changed"])
+                    stale_checked += 1
+                    if stale:
+                        stale_failures.append({"frame": i, "hand": name, "stale_pixels": stale,
+                                               "region_from_frame": last_drawn[name][0]})
+            elif not r["drawn"]:
+                visible_not_drawn.append({"frame": i, "hand": name})
+            if event == hs.LOST:
+                event_checks[(name, i)] = {
+                    "drawn": r["drawn"], "stale_pixels": stale,
+                    "stale_region_from_frame": last_drawn[name][0] if last_drawn[name] else None,
+                    "stale_region_bbox": list(last_drawn[name][1]) if last_drawn[name] else None,
+                    "ok": (not r["drawn"]) and not stale}
+            elif event in (hs.RESTORED, hs.FIRST_DETECTION):
+                want = expected_wrist_px(keypoints[i], slices, name, src_w, src_h, scale)
+                got = tuple(r["wrist"]) if r["wrist"] else None
+                event_checks[(name, i)] = {
+                    "drawn": r["drawn"], "wrist_drawn": list(got) if got else None,
+                    "wrist_expected_from_keypoints": list(want),
+                    "last_seen_frame": last_drawn[name][0] if last_drawn[name] else None,
+                    "last_seen_wrist": list(last_drawn[name][2]) if last_drawn[name] else None,
+                    "ok": bool(r["drawn"]) and got == want}
+            bbox = r["bbox"]
+            state_rows.append({
+                "frame": i, "time_s": round(i / fps, 3) if fps else "",
+                "hand": name, "mask": int(mask[i, mask_column(meta, name)]),
+                "state": state, "event": event, "drawn": "true" if r["drawn"] else "false",
+                "bbox_x0": bbox[0] if bbox else "", "bbox_y0": bbox[1] if bbox else "",
+                "bbox_x1": bbox[2] if bbox else "", "bbox_y1": bbox[3] if bbox else "",
+                "wrist_x": r["wrist"][0] if r["wrist"] else "",
+                "wrist_y": r["wrist"][1] if r["wrist"] else "",
+                "stale_pixels": "" if stale is None else stale})
+        for name in HAND_GROUPS:
+            if recs[name]["drawn"]:
+                last_drawn[name] = (i, recs[name]["bbox"], recs[name]["wrist"])
+            recs[name]["changed"] = None  # keep memory small; only needed for this frame
+        records_by_frame.append(recs)
 
     write_video(files["overlay_mp4"], overlays, fps)
     for i, p in zip(sheet_frames, files.get("frame_pngs", [])):
@@ -735,12 +979,58 @@ def run(settings):
             json.dump({"video": video.name, "run_id": run_id, "scale": scale,
                        "n_drawn": n_drawn, "frames": verification}, fh, indent=2)
 
+    # SB-66: render log, transition checks, transition panels, expected vs observed.
+    write_hand_states_csv(files["hand_states_csv"], state_rows)
+    resume_events = [e for e in events if e["event"] != hs.LOST]
+    resume_failures = [dict(e, **event_checks[(e["hand"], e["frame"])]) for e in resume_events
+                       if not event_checks[(e["hand"], e["frame"])]["ok"]]
+    stale_total = sum(f["stale_pixels"] for f in stale_failures)
+    checks = {
+        "stale": {"missing_frames_checked": stale_checked, "stale_pixels_total": stale_total,
+                  "failures": stale_failures},
+        "drawn_while_missing": drawn_while_missing,
+        "resume": {"events_checked": len(resume_events), "failures": resume_failures},
+        "visible_not_drawn": visible_not_drawn,
+    }
+    checks["passed"] = not (stale_failures or drawn_while_missing or resume_failures
+                            or visible_not_drawn)
+    event_list = [dict(e, time_s=round(e["frame"] / fps, 3) if fps else None,
+                       previous_frame=e["frame"] - 1 if e["frame"] > 0 else None,
+                       check=event_checks[(e["hand"], e["frame"])]) for e in events]
+    with files["transitions_json"].open("w", encoding="utf-8") as fh:
+        json.dump({"video": video.name, "run_id": run_id, "n_drawn": n_drawn, "scale": scale,
+                   "coordinates": "output pixels of the upscaled frame, label band excluded",
+                   "events": event_list, "checks": checks}, fh, indent=2)
+    for e, p in zip(events, files.get("transition_pngs", [])):
+        shown = [j for j in (e["frame"] - 1, e["frame"]) if 0 <= j < n_drawn]
+        write_png(p, transition_panel(e, [(j, upscale(frames[j], scale), overlays[j])
+                                          for j in shown], scale))
+
+    expect_summary = None
+    if expected_doc is not None:
+        observed = [{"frame": r["frame"], "hand": r["hand"], "mask": r["mask"],
+                     "state": r["state"], "event": r["event"], "drawn": r["drawn"] == "true"}
+                    for r in state_rows]
+        cmp_rows, expect_summary = hs.compare_expected(expected_doc, observed)
+        with files["expected_vs_observed_json"].open("w", encoding="utf-8") as fh:
+            json.dump({"video": video.name, "run_id": run_id,
+                       "expected_file": settings["expect"].name,
+                       "expected_source": expected_doc["source"],
+                       "summary": expect_summary, "rows": cmp_rows}, fh, indent=2)
+        files["expected_vs_observed_md"].write_text(
+            hs.expected_vs_observed_markdown(video.name, run_id, expected_doc["source"],
+                                             cmp_rows, expect_summary),
+            encoding="utf-8")
+    failed = (not checks["passed"]) or bool(expect_summary and expect_summary["fail"])
+    exit_code = EXIT_CHECK_FAILED if failed else 0
+
     def rel(p):
         return p.relative_to(run_dir).as_posix()
 
     artifacts = {k: ([rel(p) for p in v] if isinstance(v, list) else rel(v))
                  for k, v in files.items()}
-    hand_frames = {name: int(mask[:n_drawn, mask_column(meta, name)].sum()) for name in HAND_GROUPS}
+    hand_frames = {name: sum(bool(recs[name]["drawn"]) for recs in records_by_frame)
+                   for name in HAND_GROUPS}
     record = {
         "command": " ".join([Path(sys.argv[0]).name] + sys.argv[1:]),
         "run_id": run_id, "run_dir": str(run_dir),
@@ -751,6 +1041,13 @@ def run(settings):
         "fps": fps, "source_size": [src_w, src_h], "scale": scale, "draw": draw,
         "sheet_frames": sheet_frames, "verify_frames": verify_frames,
         "frames_with_hand_drawn": hand_frames,
+        "band_height": BAND_HEIGHT,
+        "verify_transitions": bool(settings.get("verify_transitions")),
+        "expect": settings["expect"].name if settings.get("expect") else None,
+        "events": len(events),
+        "checks_passed": checks["passed"],
+        "expected_vs_observed": expect_summary,
+        "exit_code": exit_code,
         "warnings": warnings,
         "artifacts": artifacts,
         "sb50_meta": {k: meta.get(k) for k in ("created_at", "holistic_settings", "versions")},
@@ -770,8 +1067,31 @@ def run(settings):
         print(f"Contact sheet:  {files['contact_sheet']}")
     for p in files.get("verify_pngs", []):
         print(f"Verify PNG:     {p}")
+    print(f"Hand states:    {files['hand_states_csv']}")
+    print(f"Transitions:    {files['transitions_json']}")
+    if "transition_pngs" in files:
+        print(f"Transition PNGs: {len(files['transition_pngs'])} in {run_dir / 'transitions'}")
+    if expect_summary is not None:
+        print(f"Expected vs observed: {files['expected_vs_observed_md']}")
     print(f"Run record:     {files['run_json']}")
-    return 0
+
+    resumed_ok = len(resume_events) - len(resume_failures)
+    print(f"\nevents: {len(events)} ({sum(e['event'] == hs.LOST for e in events)} lost, "
+          f"{sum(e['event'] == hs.RESTORED for e in events)} restored, "
+          f"{sum(e['event'] == hs.FIRST_DETECTION for e in events)} first_detection)")
+    print(f"no-stale check: {stale_total} stale pixels in {stale_checked} missing-hand frames checked; "
+          f"{len(drawn_while_missing)} missing-hand frames drawn")
+    print(f"resume check: {resumed_ok}/{len(resume_events)} restored/first_detection events drawn "
+          f"on the event frame at that frame's keypoints")
+    if expect_summary is not None:
+        print(hs.summary_line("expected vs observed", expect_summary))
+    print(f"{stem}: {len(state_rows)} rows, "
+          + (f"{expect_summary['fail']} FAIL, " if expect_summary is not None else "")
+          + f"{stale_total} stale pixels, {resumed_ok}/{len(resume_events)} resumes on the event frame")
+    if failed:
+        print("ERROR: missing-hand checks failed (see the transitions and expected-vs-observed "
+              "files above); exit code 3", file=sys.stderr)
+    return exit_code
 
 
 def parse_args(argv=None):
@@ -796,6 +1116,12 @@ def parse_args(argv=None):
     ap.add_argument("--run-id", dest="run_id",
                     help="name of the new run directory (default: UTC timestamp + random suffix); "
                          "must not exist yet")
+    ap.add_argument("--verify-transitions", dest="verify_transitions", action="store_true",
+                    help="write a PNG per lost/restored/first_detection event showing frames "
+                         "i-1 and i, raw and overlay (SB-66)")
+    ap.add_argument("--expect", help="expected-states JSON (from make_missing_hand_fixture.py or "
+                                     "hand_states.py --write-expected); writes an "
+                                     "expected-vs-observed report and exits 3 on any FAIL (SB-66)")
     return ap.parse_args(argv)
 
 
@@ -805,7 +1131,7 @@ def main(argv=None):
         cfg = load_config(args.config) if args.config else None
         settings = merge_settings(args, cfg)
         return run(settings)
-    except (OverlayError, OSError, json.JSONDecodeError) as exc:
+    except (OverlayError, hs.StatesError, OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

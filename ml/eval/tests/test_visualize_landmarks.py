@@ -269,7 +269,8 @@ def test_mask0_hand_is_not_drawn(cv2):
     kp[0, 1536:1599] = 0  # zero-filled hand: nothing appears at (0, 0) either
     drawn = vl.draw_overlay(frame, kp[0], mask[0], meta, s, 2, "both", 0, 25.0)
     assert colour_pixels(drawn, LEFT_BGR).sum() == 0
-    assert drawn.shape == (2 * H, 2 * W, 3)
+    # SB-66: the label band sits above the frame, so the image grows by its height.
+    assert drawn.shape == (vl.BAND_HEIGHT + 2 * H, 2 * W, 3)
 
 
 def test_keypoints_i_are_drawn_on_frame_i(clip, tmp_path, monkeypatch, cv2):
@@ -285,7 +286,8 @@ def test_keypoints_i_are_drawn_on_frame_i(clip, tmp_path, monkeypatch, cv2):
                    "--draw", "landmarks", "--run-id", RUN, "--frames", *range(N_FRAMES)) == 0
     for i in range(N_FRAMES):
         img = cv2.imread(str(run_dir(out) / "frames" / f"synthetic_frame_{i:03d}.png"))
-        assert img.shape == (H * scale, W * scale, 3)
+        assert img.shape == (vl.BAND_HEIGHT + H * scale, W * scale, 3)
+        img = img[vl.BAND_HEIGHT:]  # frame area below the SB-66 label band
         ys, xs = np.nonzero(colour_pixels(img, HAND_BGR))
         assert len(xs) > 0
         drawn = np.array([xs.mean(), ys.mean()])
@@ -382,14 +384,22 @@ def test_clip_stem_with_dotdot_is_refused(clip, tmp_path, capsys):
 
 
 def test_planned_outputs_cover_every_file(tmp_path):
-    run_dir_, dirs, files = vl.plan_outputs(tmp_path / "out", "clip", "r1", [1, 2], [2])
+    events = [{"hand": "right_hand", "event": "restored", "frame": 2}]  # SB-66
+    run_dir_, dirs, files = vl.plan_outputs(tmp_path / "out", "clip", "r1", [1, 2], [2],
+                                            transition_events=events, expect=True)
     assert run_dir_ == tmp_path / "out" / "clip" / "r1"
     paths = [p for p, _ in vl.planned_destinations(dirs, files)]
     assert run_dir_ in paths and run_dir_ / "frames" in paths
+    assert run_dir_ / "transitions" in paths
     names = {p.name for p in paths}
     assert {"clip_overlay.mp4", "clip_contact_sheet.png", "clip_frame_001.png",
             "clip_frame_002.png", "clip_verify_frame_002.png", "clip_verify.json",
-            "clip_run.json"} <= names
+            "clip_run.json", "clip_hand_states.csv", "clip_transitions.json",
+            "clip_right_hand_restored_002.png", "clip_expected_vs_observed.md",
+            "clip_expected_vs_observed.json"} <= names
+    # Every file is inside the run directory.
+    assert all(run_dir_ in p.parents for p, is_dir in vl.planned_destinations(dirs, files)
+               if not is_dir)
 
 
 def test_resolve_destination_removes_dotdot_and_follows_symlinks(tmp_path):
