@@ -22,8 +22,16 @@ frame: what is drawn on frame i depends only on keypoints[i] and mask[i]. The
 label (frame, time and each hand's state or event) is drawn in a band above the
 frame, so it never covers the image; the output is BAND_HEIGHT pixels taller
 than the upscaled video. Exit codes: 0 OK, 1 input error, 2 output refused by
-the repository guard, 3 a no-stale, resume or expected-vs-observed check failed
-(all outputs are still written).
+the repository guard, 3 a no-stale, resume, visible-not-drawn or
+expected-vs-observed check failed (all outputs are still written).
+
+A hand counts as drawn only when its geometry (points, skeleton lines, box)
+changes pixels inside the frame; its small text label is measured separately
+and never counts. A hand with mask 1 but no geometry inside the frame (e.g.
+every keypoint outside it) is not drawn, gets no label, and is reported with
+reason "no_geometry_in_frame". The resume check reads the measured geometry
+pixels: landmarks mode checks the points at keypoints[i], bbox mode checks the
+box of keypoints[i], both mode checks both.
 
 Before anything is created, every destination of the run is resolved
 (symlinks followed) and the run is refused if any of them lies inside a git
@@ -69,8 +77,13 @@ BAND_HEIGHT = BAND_LINE_H * (1 + 2) + 8
 BAND_FONT_SCALE = 0.45
 
 HAND_STATES_CSV_COLUMNS = ("frame", "time_s", "hand", "mask", "state", "event", "drawn",
+                           "reason", "label_drawn",
                            "bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1",
                            "wrist_x", "wrist_y", "stale_pixels")
+# Why a hand has no geometry on a frame (render record and CSV ``reason``).
+REASON_MASK_0 = "mask_0"
+REASON_NO_GEOMETRY = "no_geometry_in_frame"
+NOT_IN_FRAME = "(not in frame)"
 DRAW_MODES = ("landmarks", "bbox", "both")
 DEFAULT_SCALE = 4
 DEFAULT_GRID_COLS = 4
@@ -161,24 +174,47 @@ def hand_bbox(pixels, pad, img_w, img_h):
             int(min(img_w - 1, x1)), int(min(img_h - 1, y1)))
 
 
+def hand_box_in_frame(pixels, pad, img_w, img_h):
+    """The padded box clipped to the image, or None if it lies entirely outside
+    the image (then no box is drawn; SB-66)."""
+    x0, y0 = np.floor(pixels.min(axis=0) - pad)
+    x1, y1 = np.ceil(pixels.max(axis=0) + pad)
+    if x1 < 0 or y1 < 0 or x0 > img_w - 1 or y0 > img_h - 1:
+        return None
+    return hand_bbox(pixels, pad, img_w, img_h)
+
+
+def points_in_frame(pixels, img_w, img_h):
+    """[(landmark index, (x, y))] of the rounded points that lie inside the image."""
+    out = []
+    for k, (x, y) in enumerate(pixels):
+        p = (int(round(x)), int(round(y)))
+        if 0 <= p[0] < img_w and 0 <= p[1] < img_h:
+            out.append((k, p))
+    return out
+
+
 def present_hands(mask_row, meta):
     """Hand groups whose mask value is 1 in this frame (MediaPipe naming)."""
     return [name for name in HAND_GROUPS if int(mask_row[mask_column(meta, name)]) == 1]
 
 
-def frame_label(index, fps, hands, states=None):
+def frame_label(index, fps, hands, states=None, not_in_frame=()):
     """Label lines: frame index and time, then the hands.
 
     With ``states`` ({hand: (state, event)}, SB-66) there is one line per hand
     showing its event on event frames and its state otherwise, e.g.
-    "right_hand: restored", "left_hand: missing". Without it (SB-61 form) the
-    drawn hands are listed on one line.
+    "right_hand: restored", "left_hand: missing". A hand in ``not_in_frame``
+    (mask 1 but no geometry inside the frame) gets " (not in frame)" appended.
+    Without ``states`` (SB-61 form) the drawn hands are listed on one line.
     """
     t = index / fps if fps else 0.0
     first = f"frame {index}  t={t:.3f}s"
     if states is None:
         return [first, "hands: " + (", ".join(hands) if hands else "none")]
-    return [first] + [f"{name}: {hs.label_text(*states[name])}" for name in HAND_GROUPS]
+    return [first] + [f"{name}: {hs.label_text(*states[name])}"
+                      + (f" {NOT_IN_FRAME}" if name in not_in_frame else "")
+                      for name in HAND_GROUPS]
 
 
 def check_layout(meta):
@@ -577,7 +613,8 @@ def label_band(width, lines):
 
     band = np.full((BAND_HEIGHT, width, 3), 24, np.uint8)
     for k, text in enumerate(lines):
-        dim = text.endswith(": " + hs.MISSING) or text.endswith(": " + hs.LOST)
+        dim = (text.endswith(": " + hs.MISSING) or text.endswith(": " + hs.LOST)
+               or text.endswith(NOT_IN_FRAME))
         cv2.putText(band, text, (6, (k + 1) * BAND_LINE_H), cv2.FONT_HERSHEY_SIMPLEX,
                     BAND_FONT_SCALE, (150, 150, 150) if dim else (255, 255, 255), 1, cv2.LINE_AA)
     return band
@@ -598,10 +635,23 @@ def render_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fp
     gets no drawing of any kind.
 
     ``records[hand]`` describes what the renderer actually drew, measured from
-    the pixels that drawing this hand changed (frame coordinates, band
-    excluded): ``drawn``, ``bbox`` (x0, y0, x1, y1 inclusive, or None),
-    ``wrist`` (pixel the wrist marker was drawn at, or None) and ``changed``
-    (bool mask of the changed pixels, or None).
+    pixels (frame coordinates, band excluded). The hand's geometry (points,
+    skeleton lines, box) is measured on its own, before its text label is
+    drawn, so the label never counts as the hand:
+
+    - ``drawn``: geometry pixels changed inside the frame.
+    - ``reason``: "" when drawn, "mask_0" when skipped for mask 0, or
+      "no_geometry_in_frame" when the mask is 1 but no geometry lands inside
+      the frame (e.g. every keypoint is outside it). The label is then not
+      drawn either; the band says "(not in frame)".
+    - ``bbox``: (x0, y0, x1, y1) inclusive extent of the geometry pixels, or None.
+    - ``wrist``: the wrist pixel, if the wrist marker was drawn there
+      (landmarks / both, wrist inside the frame); None otherwise and always
+      None in bbox mode (no wrist marker).
+    - ``geometry``: bool mask of the geometry pixels, or None.
+    - ``label_drawn``: whether the hand's text label changed any pixel.
+    - ``changed``: bool mask of geometry and label pixels, or None.
+    - ``region``: extent of ``changed`` (used for the no-stale check), or None.
     """
     import cv2
 
@@ -611,7 +661,9 @@ def render_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fp
     radius = max(2, scale - 1)
     records = {}
     for name in HAND_GROUPS:
-        records[name] = {"drawn": False, "bbox": None, "wrist": None, "changed": None}
+        records[name] = {"drawn": False, "reason": REASON_MASK_0, "bbox": None, "wrist": None,
+                         "geometry": None, "label_drawn": False, "changed": None,
+                         "region": None}
         if int(mask_row[mask_column(meta, name)]) != 1:
             continue
         before = img.copy()
@@ -626,22 +678,40 @@ def render_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fp
                 cv2.circle(img, p, radius + (1 if k == HAND_WRIST else 0), color, -1, cv2.LINE_AA)
                 cv2.circle(img, p, radius + (1 if k == HAND_WRIST else 0), (0, 0, 0), 1, cv2.LINE_AA)
         if draw in ("bbox", "both"):
-            x0, y0, x1, y1 = hand_bbox(px, BBOX_PAD_PX * scale, out_w, out_h)
-            cv2.rectangle(img, (x0, y0), (x1, y1), color, max(1, scale // 2))
-            label_anchor = (x0, y0 - 18)
+            box = hand_box_in_frame(px, BBOX_PAD_PX * scale, out_w, out_h)
+            if box is not None:  # a box entirely outside the frame is not drawn
+                x0, y0, x1, y1 = box
+                cv2.rectangle(img, (x0, y0), (x1, y1), color, max(1, scale // 2))
+                label_anchor = (x0, y0 - 18)
+        geometry = np.any(img != before, axis=2)
+        if not geometry.any():
+            records[name]["reason"] = REASON_NO_GEOMETRY
+            continue  # no label without geometry: it would be a floating placeholder
+        before_label = img.copy()
         _put_text_box(img, [HAND_LABELS[name]], label_anchor, font_scale=0.45,
                       color=color, alpha=0.7)
-        changed = np.any(img != before, axis=2)
-        if changed.any():
-            ys, xs = np.nonzero(changed)
-            records[name] = {"drawn": True,
-                             "bbox": (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())),
-                             "wrist": pts[HAND_WRIST], "changed": changed}
+        label = np.any(img != before_label, axis=2)
+        changed = geometry | label
+        wx, wy = pts[HAND_WRIST]
+        wrist = (pts[HAND_WRIST] if draw in ("landmarks", "both")
+                 and 0 <= wx < out_w and 0 <= wy < out_h and geometry[wy, wx] else None)
+        records[name] = {"drawn": True, "reason": "", "bbox": _extent(geometry),
+                         "wrist": wrist, "geometry": geometry,
+                         "label_drawn": bool(label.any()), "changed": changed,
+                         "region": _extent(changed)}
     if states is None:
         states = mask_states(mask_row, meta)
     hands = [name for name in HAND_GROUPS if records[name]["drawn"]]
-    band = label_band(out_w, frame_label(index, fps, hands, states))
+    not_in_frame = [name for name in HAND_GROUPS
+                    if records[name]["reason"] == REASON_NO_GEOMETRY]
+    band = label_band(out_w, frame_label(index, fps, hands, states, not_in_frame))
     return np.vstack([band, img]), records
+
+
+def _extent(bool_mask):
+    """(x0, y0, x1, y1) inclusive extent of the True pixels."""
+    ys, xs = np.nonzero(bool_mask)
+    return (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
 
 
 def draw_overlay(frame, kp_row, mask_row, meta, slices, scale, draw, index, fps, states=None):
@@ -754,6 +824,55 @@ def expected_wrist_px(kp_row, slices, name, src_w, src_h, scale):
     xy = group_points(kp_row, slices, name)[HAND_WRIST, :2]
     x, y = to_pixels(xy[None, :], src_w, src_h, scale)[0]
     return (int(round(x)), int(round(y)))
+
+
+def box_tolerance(scale):
+    """Allowed difference per side between the drawn and the expected box: half
+    the rectangle line width (the line is centred on the box edge) plus 1 px."""
+    return max(1, scale // 2) // 2 + 1
+
+
+def geometry_check(record, kp_row, slices, name, src_w, src_h, scale, draw):
+    """Check that this frame's drawing of ``name`` is at keypoints[i] (SB-66).
+
+    Everything expected is computed here from ``kp_row``; the drawn side is
+    only read from the measured geometry pixels of ``record`` (never from the
+    label, never from positions the renderer reports about itself).
+
+    - landmarks / both: at least one landmark lies inside the frame, and the
+      pixel of every landmark inside the frame is a geometry pixel.
+    - bbox / both: the extent of the geometry pixels equals the padded box of
+      keypoints[i] clipped to the frame, within ``box_tolerance`` per side.
+
+    Returns a dict with the measured and expected values and ``ok``.
+    """
+    out_w, out_h = src_w * scale, src_h * scale
+    geom = record.get("geometry")
+    px = to_pixels(group_points(kp_row, slices, name)[:, :2], src_w, src_h, scale)
+    res = {"mode": draw, "drawn": bool(record["drawn"]), "reason": record["reason"],
+           "label_drawn": bool(record["label_drawn"])}
+    ok = bool(record["drawn"]) and geom is not None
+    if draw in ("landmarks", "both"):
+        inside = points_in_frame(px, out_w, out_h)
+        hit = [k for k, (x, y) in inside if geom is not None and geom[y, x]]
+        want = expected_wrist_px(kp_row, slices, name, src_w, src_h, scale)
+        res.update({"points_in_frame": len(inside), "points_drawn_at_keypoints": len(hit),
+                    "wrist_drawn": list(record["wrist"]) if record["wrist"] else None,
+                    "wrist_expected_from_keypoints": list(want)})
+        ok = ok and len(inside) > 0 and len(hit) == len(inside)
+    else:
+        res["wrist"] = "not_applicable (bbox mode has no wrist marker)"
+    if draw in ("bbox", "both"):
+        want_box = hand_box_in_frame(px, BBOX_PAD_PX * scale, out_w, out_h)
+        got_box = record["bbox"]
+        tol = box_tolerance(scale)
+        res.update({"box_drawn": list(got_box) if got_box else None,
+                    "box_expected_from_keypoints": list(want_box) if want_box else None,
+                    "box_tolerance_px": tol})
+        ok = ok and want_box is not None and got_box is not None and all(
+            abs(a - b) <= tol for a, b in zip(got_box, want_box))
+    res["ok"] = bool(ok)
+    return res
 
 
 def write_hand_states_csv(path, rows):
@@ -897,7 +1016,8 @@ def run(settings):
     # The checks below only read what the renderer reports; they never feed
     # anything back into the drawing of a later frame.
     overlays, state_rows, records_by_frame = [], [], []
-    last_drawn = {name: None for name in HAND_GROUPS}  # (frame, bbox, wrist) of last drawing
+    # (frame, region of geometry + label, wrist, geometry box) of each hand's last drawing
+    last_drawn = {name: None for name in HAND_GROUPS}
     stale_checked, stale_failures, drawn_while_missing, visible_not_drawn = 0, [], [], []
     event_checks = {}
     for i in range(n_drawn):
@@ -913,7 +1033,7 @@ def run(settings):
             r = recs[name]
             stale = None
             if state == hs.MISSING:
-                if r["drawn"]:
+                if r["drawn"] or r["label_drawn"]:
                     drawn_while_missing.append({"frame": i, "hand": name})
                 if last_drawn[name] is not None:
                     if raw_up is None:
@@ -925,36 +1045,40 @@ def run(settings):
                         stale_failures.append({"frame": i, "hand": name, "stale_pixels": stale,
                                                "region_from_frame": last_drawn[name][0]})
             elif not r["drawn"]:
-                visible_not_drawn.append({"frame": i, "hand": name})
+                visible_not_drawn.append({"frame": i, "hand": name, "reason": r["reason"]})
             if event == hs.LOST:
                 event_checks[(name, i)] = {
-                    "drawn": r["drawn"], "stale_pixels": stale,
+                    "drawn": r["drawn"], "label_drawn": r["label_drawn"], "stale_pixels": stale,
                     "stale_region_from_frame": last_drawn[name][0] if last_drawn[name] else None,
                     "stale_region_bbox": list(last_drawn[name][1]) if last_drawn[name] else None,
-                    "ok": (not r["drawn"]) and not stale}
+                    "ok": (not r["drawn"]) and (not r["label_drawn"]) and not stale}
             elif event in (hs.RESTORED, hs.FIRST_DETECTION):
-                want = expected_wrist_px(keypoints[i], slices, name, src_w, src_h, scale)
-                got = tuple(r["wrist"]) if r["wrist"] else None
-                event_checks[(name, i)] = {
-                    "drawn": r["drawn"], "wrist_drawn": list(got) if got else None,
-                    "wrist_expected_from_keypoints": list(want),
-                    "last_seen_frame": last_drawn[name][0] if last_drawn[name] else None,
-                    "last_seen_wrist": list(last_drawn[name][2]) if last_drawn[name] else None,
-                    "ok": bool(r["drawn"]) and got == want}
+                check = geometry_check(r, keypoints[i], slices, name, src_w, src_h, scale, draw)
+                last = last_drawn[name]
+                check["last_seen_frame"] = last[0] if last else None
+                if draw in ("landmarks", "both"):
+                    check["last_seen_wrist"] = list(last[2]) if last and last[2] else None
+                if draw in ("bbox", "both"):
+                    check["last_seen_box"] = list(last[3]) if last else None
+                check["ok"] = check.pop("ok")  # keep "ok" last in the JSON
+                event_checks[(name, i)] = check
             bbox = r["bbox"]
             state_rows.append({
                 "frame": i, "time_s": round(i / fps, 3) if fps else "",
                 "hand": name, "mask": int(mask[i, mask_column(meta, name)]),
                 "state": state, "event": event, "drawn": "true" if r["drawn"] else "false",
+                "reason": r["reason"], "label_drawn": "true" if r["label_drawn"] else "false",
                 "bbox_x0": bbox[0] if bbox else "", "bbox_y0": bbox[1] if bbox else "",
                 "bbox_x1": bbox[2] if bbox else "", "bbox_y1": bbox[3] if bbox else "",
                 "wrist_x": r["wrist"][0] if r["wrist"] else "",
                 "wrist_y": r["wrist"][1] if r["wrist"] else "",
                 "stale_pixels": "" if stale is None else stale})
         for name in HAND_GROUPS:
-            if recs[name]["drawn"]:
-                last_drawn[name] = (i, recs[name]["bbox"], recs[name]["wrist"])
-            recs[name]["changed"] = None  # keep memory small; only needed for this frame
+            if recs[name]["drawn"] or recs[name]["label_drawn"]:
+                last_drawn[name] = (i, recs[name]["region"], recs[name]["wrist"],
+                                    recs[name]["bbox"])
+            # keep memory small; the pixel masks are only needed for this frame
+            recs[name]["changed"] = recs[name]["geometry"] = None
         records_by_frame.append(recs)
 
     write_video(files["overlay_mp4"], overlays, fps)
@@ -1081,8 +1205,12 @@ def run(settings):
           f"{sum(e['event'] == hs.FIRST_DETECTION for e in events)} first_detection)")
     print(f"no-stale check: {stale_total} stale pixels in {stale_checked} missing-hand frames checked; "
           f"{len(drawn_while_missing)} missing-hand frames drawn")
+    compared = {"landmarks": "points", "bbox": "box", "both": "points and box"}[draw]
     print(f"resume check: {resumed_ok}/{len(resume_events)} restored/first_detection events drawn "
-          f"on the event frame at that frame's keypoints")
+          f"on the event frame at that frame's keypoints (draw={draw}: {compared} measured)")
+    if visible_not_drawn:
+        print(f"visible-not-drawn: {len(visible_not_drawn)} mask-1 hand frames without geometry "
+              f"in the frame (see {files['transitions_json'].name})")
     if expect_summary is not None:
         print(hs.summary_line("expected vs observed", expect_summary))
     print(f"{stem}: {len(state_rows)} rows, "

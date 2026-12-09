@@ -196,18 +196,13 @@ The 630-02 contact sheet (frames 8, 10, 13, 16, 20, 26, 32, 38) shows the right 
 
 ### Frame alignment at two hand positions
 
-`--verify-frames 10 18` on 630-02. Pixel values are in the 162x108 source frame; upscaled (x4) values are in `630-02_cr_0.1_verify.json`.
+`--verify-frames 10 18` on 630-02 (frames 9-11 and 17-19 reported).
 
-| Frame | right_hand wrist (mask, norm x/y, px) | left_hand wrist (mask, norm x/y, px) |
-|---|---|---|
-| 9 | 1, (0.308, 0.820), (49.9, 88.6) | 1, (0.606, 0.923), (98.1, 99.7) |
-| **10** | **1, (0.314, 0.730), (50.9, 78.9)** | **1, (0.627, 0.882), (101.6, 95.2)** |
-| 11 | 1, (0.327, 0.667), (53.0, 72.1) | 1, (0.618, 0.860), (100.1, 92.9) |
-| 17 | 1, (0.377, 0.570), (61.1, 61.6) | 1, (0.578, 0.780), (93.7, 84.3) |
-| **18** | **1, (0.378, 0.573), (61.3, 61.9)** | **1, (0.580, 0.780), (94.0, 84.3)** |
-| 19 | 1, (0.375, 0.579), (60.8, 62.5) | 1, (0.582, 0.781), (94.3, 84.4) |
+- **Frame 10.** The right hand is rising quickly, so a one-frame shift would put the drawn wrist visibly off the hand. In `630-02_cr_0.1_verify_frame_010.png` the drawn skeleton lies on the hand in the raw frame.
+- **Frame 18.** The hand is near its highest point, and the drawing again lies on the hand.
+- The two frames show the hand at clearly different heights. All six reported frames have mask 1 for both hands.
 
-At frame 10 the right hand is rising quickly (wrist y 0.820 → 0.730 → 0.667 over frames 9-11, about 7-10 source pixels per frame), so a one-frame shift would put the drawn wrist visibly off the hand. In `630-02_cr_0.1_verify_frame_010.png` the drawn skeleton lies on the hand in the raw frame. At frame 18 the hand is near its highest point (y ≈ 0.57) and the drawing again lies on the hand. The two frames show the hand at clearly different heights (about 17 source pixels apart). All six frames have mask 1 for both hands.
+Result: alignment confirmed at both frames (2/2). Only this aggregate result is kept in the repository. The frame-level wrist values (normalized and pixel coordinates for frames 9-11 and 17-19) are in `630-02_cr_0.1_verify.json` and the verify PNGs, which are attached to the team-restricted SB-61 Jira issue.
 
 Evidence files (kept outside the repository; shared with the team as attachments on the team-restricted SB-61 Jira issue): `630-02_cr_0.1_contact_sheet.png`, `630-02_cr_0.1_verify_frame_010.png`, `630-02_cr_0.1_verify_frame_018.png`, `630-02_cr_0.1_verify.json` and `630-02_cr_0.1_run.json` from one run directory; `711-01_cr_0.1_contact_sheet.png` and `711-01_cr_0.1_run.json` for the robustness run.
 

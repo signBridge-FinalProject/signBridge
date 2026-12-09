@@ -2,16 +2,20 @@
 
 Writes into a new (or empty) folder outside the repository:
 
-- missing_hand_fixture.mp4: 20 frames, 160x120, 25 fps (mp4v, the SB-61 codec).
-  Each visible hand is painted as a simple light hand shape at the position
-  stored in the .npz; a missing hand is not painted.
+- the video: missing_hand_fixture.mp4 (mp4v, the SB-61 codec) or, where mp4v
+  cannot be read back, missing_hand_fixture.avi (MJPG). 20 frames, 160x120,
+  25 fps. Each visible hand is painted as a simple light hand shape at the
+  position stored in the .npz; a missing hand is not painted.
 - missing_hand_fixture.npz: the exact SB-50 layout (legacy_holistic_543, same
   meta fields and mask_order). Missing hands are zeros with mask 0; pose and
   face are zeros with mask 0.
 - missing_hand_fixture_expected.json: the expected state, event and drawn flag
   per frame and hand, written from the hand-written specification FIXTURE
   below (not computed by the code under test).
-- missing_hand_fixture_record.json: codec, decoded frame count and versions.
+- missing_hand_fixture_manifest.json: the video file actually written and its
+  codec, the .npz and expected file names, the decoded frame count and
+  versions. Use its ``video`` entry (also printed) as ``--video``; never
+  assume the .mp4 name. ``load_manifest`` reads it.
 
 Nothing is random, so two runs give the same .npz, expected file and frames.
 After writing, the video is decoded again and its frame count must be 20; if
@@ -35,6 +39,10 @@ import visualize_landmarks as vl
 from landmark_layout import HAND_CONNECTIONS
 
 STEM = "missing_hand_fixture"
+MANIFEST_FORMAT = "sb66-fixture-manifest/1"
+MANIFEST_KEYS = ("format", "fixture", "video", "codec", "npz", "expected", "frames_written",
+                 "frames_decoded", "size", "fps", "versions")
+CODECS = {"mp4v": ".mp4", "MJPG": ".avi"}  # codec -> file suffix, in the order tried
 WIDTH, HEIGHT, FPS = 160, 120, 25.0
 CREATED_AT = "2026-12-09T00:00:00+00:00"  # fixed, so the .npz is reproducible
 BACKGROUND = (60, 48, 40)                 # BGR
@@ -177,7 +185,32 @@ def write_and_check_video(path, frames, fourcc):
 def planned_files(out_dir):
     return {"video_mp4": out_dir / f"{STEM}.mp4", "video_avi": out_dir / f"{STEM}.avi",
             "npz": out_dir / f"{STEM}.npz", "expected": out_dir / f"{STEM}_expected.json",
-            "record": out_dir / f"{STEM}_record.json"}
+            "manifest": out_dir / f"{STEM}_manifest.json"}
+
+
+def load_manifest(out_dir):
+    """The fixture's manifest with full paths: {video, codec, npz, expected, ...}.
+
+    ``video`` is the file the generator actually wrote (.mp4 or .avi).
+    """
+    out_dir = Path(out_dir)
+    path = planned_files(out_dir)["manifest"]
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise vl.OverlayError(f"fixture manifest not found: {path} "
+                              "(run make_missing_hand_fixture.py first)") from None
+    if not isinstance(doc, dict) or set(doc) != set(MANIFEST_KEYS) \
+            or doc["format"] != MANIFEST_FORMAT:
+        raise vl.OverlayError(f"{path} is not a {MANIFEST_FORMAT} manifest")
+    if doc["codec"] not in CODECS or Path(doc["video"]).suffix != CODECS[doc["codec"]]:
+        raise vl.OverlayError(f"{path}: codec {doc['codec']!r} does not match video "
+                              f"{doc['video']!r}")
+    for key in ("video", "npz", "expected"):
+        if Path(doc[key]).name != doc[key]:
+            raise vl.OverlayError(f"{path}: {key} must be a file name in the fixture folder")
+    return dict(doc, video=out_dir / doc["video"], npz=out_dir / doc["npz"],
+                expected=out_dir / doc["expected"])
 
 
 def generate(out_dir):
@@ -217,20 +250,22 @@ def generate(out_dir):
     el.write_npz(files["npz"], keypoints, mask, meta)
     with files["expected"].open("x", encoding="utf-8") as fh:
         json.dump(expected_doc(video.name), fh, indent=2)
-    record = {"fixture": STEM, "video": video.name, "codec": codec, "frames_written": N_FRAMES,
-              "frames_decoded": decoded, "size": [WIDTH, HEIGHT], "fps": FPS,
-              "npz": files["npz"].name, "expected": files["expected"].name,
-              "versions": {"python": platform.python_version(), "opencv": cv2.__version__,
-                           "numpy": np.__version__}}
-    with files["record"].open("x", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=2)
+    manifest = {"format": MANIFEST_FORMAT, "fixture": STEM, "video": video.name, "codec": codec,
+                "npz": files["npz"].name, "expected": files["expected"].name,
+                "frames_written": N_FRAMES, "frames_decoded": decoded,
+                "size": [WIDTH, HEIGHT], "fps": FPS,
+                "versions": {"python": platform.python_version(), "opencv": cv2.__version__,
+                             "numpy": np.__version__}}
+    with files["manifest"].open("x", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2)
 
     n_events = sum(1 for row in FIXTURE for label in row[3:] if label in hs.EVENTS)
     print(f"fixture: {N_FRAMES} frames ({WIDTH}x{HEIGHT}, {FPS:g} fps, {codec}), "
           f"decoded {decoded}/{N_FRAMES}; {n_events} expected events")
-    print(f"Video:    {video}")
+    print(f"Video (pass as --video): {video}")
     print(f"Landmarks: {files['npz']}")
-    print(f"Expected: {files['expected']}")
+    print(f"Expected:  {files['expected']}")
+    print(f"Manifest:  {files['manifest']}")
     return 0
 
 

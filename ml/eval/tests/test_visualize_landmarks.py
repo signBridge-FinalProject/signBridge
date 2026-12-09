@@ -190,11 +190,12 @@ def test_group_points_reads_the_right_block():
 # --- pixel conversion -------------------------------------------------------
 
 def test_normalized_to_pixel_conversion():
-    pts = np.array([[0.0, 0.0, 0.1], [1.0, 1.0, 0.0], [0.5, 0.25, 0.0], [0.314, 0.73, 0.0]])
+    # Synthetic values only (no landmark values from a real clip).
+    pts = np.array([[0.0, 0.0, 0.1], [1.0, 1.0, 0.0], [0.5, 0.25, 0.0], [0.2, 0.6, 0.0]])
     assert np.allclose(vl.to_pixels(pts, 162, 108),
-                       [[0, 0], [162, 108], [81, 27], [0.314 * 162, 0.73 * 108]])
+                       [[0, 0], [162, 108], [81, 27], [32.4, 64.8]])
     assert np.allclose(vl.to_pixels(pts, 162, 108, scale=4),
-                       [[0, 0], [648, 432], [324, 108], [0.314 * 648, 0.73 * 432]])
+                       [[0, 0], [648, 432], [324, 108], [129.6, 259.2]])
 
 
 def test_bbox_is_padded_and_clamped():
