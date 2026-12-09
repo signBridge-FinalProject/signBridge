@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Bookmark, Camera, Hand, Info, Mic, MessagesSquare, UserRound } from 'lucide-react'
 import { Link } from 'react-router'
+import { SpeakPanel } from './SpeakPanel'
 
 // SB-55: static screen shells for the entry flow (MF1) and the conversation layouts (MF10).
-// Nothing here opens the camera or microphone, recognises signs, speaks, or calls a server.
+// Nothing here opens the camera or microphone, recognises signs, or calls a server.
 // All words and signs shown are placeholders, labelled as such on screen.
+// SB-59: the two-way screen is the exception for speech. It speaks a typed sentence after explicit confirmation.
 
 export const MODES = [
   { to: '/isaretten-sese', title: 'İşaretten sese', description: 'İşaret dilini Türkçe cümleye çevirin.', Icon: Hand },
@@ -13,14 +15,14 @@ export const MODES = [
   { to: '/hizli-ifadeler', title: 'Hızlı ifadeler', description: 'Kayıtlı cümlelere tek dokunuşla ulaşın.', Icon: Bookmark },
 ]
 
-function Screen({ title, lead, children }) {
+function Screen({ title, lead, notice, children }) {
   return (
     <article className="screen">
       <h1 tabIndex={-1}>{title}</h1>
       <p className="lead">{lead}</p>
       <p className="notice" role="note">
         <Info aria-hidden="true" />
-        <span><strong>Yerleşim örneği.</strong> Bu sürümde kamera, mikrofon, işaret tanıma, seslendirme veya sunucu bağlantısı yoktur. Gösterilen tüm içerik yer tutucudur.</span>
+        {notice || <span><strong>Yerleşim örneği.</strong> Bu sürümde kamera, mikrofon, işaret tanıma, seslendirme veya sunucu bağlantısı yoktur. Gösterilen tüm içerik yer tutucudur.</span>}
       </p>
       {children}
       <Link className="back-link" to="/"><ArrowLeft aria-hidden="true" />Mod seçimine dön</Link>
@@ -148,11 +150,15 @@ export function VoiceToSign() {
   )
 }
 
+const TWO_WAY_NOTICE = (
+  <span><strong>Yerleşim örneği.</strong> Bu sürümde kamera, mikrofon, işaret tanıma veya sunucu bağlantısı yoktur. Kamera, mikrofon, tanınan işaret ve konuşma metni alanları yer tutucudur. Yalnızca aşağıda yazıp onayladığınız cümle, cihazınızdaki yerel Türkçe sesle seslendirilir.</span>
+)
+
 export function TwoWay() {
   const [turn, setTurn] = useState('hearing')
   const hearing = turn === 'hearing'
   return (
-    <Screen title="İki yönlü konuşma" lead="Duyan kişi konuşur, işaret eden kişi işaret verir. Sıra değişir. Bu ekran iki tarafın yan yana yerleşimini gösterir.">
+    <Screen title="İki yönlü konuşma" lead="Duyan kişi konuşur, işaret eden kişi işaret verir. Sıra değişir. Bu ekran iki tarafın yan yana yerleşimini gösterir." notice={TWO_WAY_NOTICE}>
       <p className="turn" role="status">Sıra: <strong>{hearing ? 'Duyan kişi' : 'İşaret eden kişi'}</strong></p>
       <div className="two-way">
         <section className="side" data-active={hearing} aria-labelledby="duyan">
@@ -169,6 +175,7 @@ export function TwoWay() {
       <div className="actions">
         <button type="button" className="button primary" onClick={() => setTurn(hearing ? 'signing' : 'hearing')}>Sırayı değiştir</button>
       </div>
+      <SpeakPanel />
       <section aria-labelledby="kayit" className="log-section">
         <h2 id="kayit" className="step-heading">Konuşma kaydı (örnek)</h2>
         <ol className="log">
