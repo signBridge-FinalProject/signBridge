@@ -1,8 +1,8 @@
 # SB-61 - Hand Landmark Overlay and Frame Alignment Check
 
 **Jira:** [SB-61](https://el-dili.atlassian.net/browse/SB-61)
-**Recorded:** 8 December 2026, updated 9 December 2026 after review (Türkiye time)
-**Status:** Tool, tests and this record prepared; review feedback on PR #59 addressed (output destinations, verification bounds and run isolation, strict configuration). Run locally on the two development clips. Team re-review and merge pending.
+**Recorded:** 8 December 2026, updated 9 December 2026 after review and for SB-66 (Türkiye time)
+**Status:** Merged into main through PR #59 after review (output destinations, verification bounds and run isolation, strict configuration). Missing-hand handling and the demo walkthrough are completed in [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md).
 
 ## 1. Purpose and scope
 
@@ -15,7 +15,7 @@ In scope:
 - `ml/eval/tests/test_visualize_landmarks.py`: pytest, synthetic video and `.npz` generated inside the test
 - `.gitignore` entries for overlay outputs (`*.mp4`, `overlay_out/`, `sb61_out/`)
 
-Out of scope: missing-hand handling beyond "do not draw a hand with mask 0" (missing-state indicators, stale-state tests and the demo walkthrough are tracked in SB-66), pose/face drawing, and integration into the app or the classifier (Sprint 6).
+Out of scope: missing-hand handling beyond "do not draw a hand with mask 0" (missing-state indicators, stale-state and resume checks and the demo walkthrough are in SB-66: [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md)), pose/face drawing, and integration into the app or the classifier (Sprint 6).
 
 ## 2. Clip permission basis
 
@@ -23,7 +23,7 @@ Out of scope: missing-hand handling beyond "do not draw a hand with mask 0" (mis
 2. **Basis.** Per the Software Engineering department head's guidance to the team, using existing, publicly available data for non-commercial academic purposes within the SignBridge-TR senior project requires no additional permission. This covers these development clips.
 3. **Scope.** The clips are used only for local development and verification of the SB-50 / SB-61 / SB-66 landmark tooling.
 4. **Non-commercial.** SignBridge-TR is an academic project; the clips are never used commercially.
-5. **Handling.** The clips and all derived data (`.npz`, MP4, PNG) are kept outside the repository and are not redistributed publicly. Verification images are shared with team reviewers only on the team's restricted Confluence page.
+5. **Handling.** The clips and all derived data (`.npz`, MP4, PNG, CSV, JSON) are kept outside the repository and are not redistributed publicly. Verification images and reports derived from the clips are shared with the team only as attachments on the team-restricted Jira issues (SB-61, SB-66).
 6. **No new recordings.** No new recordings of people are made for this work.
 
 ## 3. Requirements
@@ -144,7 +144,7 @@ All checks run before any directory or file is created.
 - **Pixel conversion.** MediaPipe x, y are normalized to 0-1, so `px = x * width * scale`, `py = y * height * scale`, with width and height of the source video.
 - **Per hand** (when its mask is 1): the 21 points, the 21 skeleton connections and a bounding box from the landmark min/max with 3 source pixels of padding. `left_hand` is orange and `right_hand` is blue, each with a text label. MediaPipe's `left_hand` / `right_hand` naming is kept as stored; nothing is mirrored. In these front-facing clips MediaPipe's `right_hand` appears on the image's left side.
 - **A hand with mask 0 is never drawn**, so zero-filled hands never appear at (0, 0). The presence decision comes from the mask only, never from the coordinates.
-- **Corner label on every frame:** frame index, time in seconds and the hands drawn (`hands: left_hand, right_hand` or `hands: none`).
+- **Label on every frame:** frame index, time in seconds and the hands drawn. Since SB-66 the label sits in a fixed band above the frame (so it never covers a hand; the output is taller than the upscaled video by the band) and shows each hand's state or event, for example `right_hand: restored`, `left_hand: missing`. See [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md).
 
 ## 6. Outputs
 
@@ -190,31 +190,26 @@ The SB-50 `.npz` files come from the SB-50 development run (SB-50 Section 7: `ex
 | `630-02_cr_0.1.mp4` | 162x108 → 648x432 | 25 | 50 / 50 / 50 | 19 (frames 9-27) / 32 (frames 8-39) | 0 | 0 |
 | `711-01_cr_0.1.mp4` | 162x108 → 648x432 | 25 | 63 / 63 / 63 | 0 / 8 (frames 21, 29-34, 37) | 0 | 0 |
 
-The 630-02 run record lists 14 artifacts, exactly the files in its run directory. On 711-01 (no left hand, intermittent right hand) the tool completed without error; frames without a detected hand show `hands: none`. Missing-hand behaviour on this clip is examined in SB-66.
+The 630-02 run record lists 14 artifacts, exactly the files in its run directory. On 711-01 (no left hand, intermittent right hand) the tool completed without error; frames without a detected hand show `hands: none`. Missing-hand behaviour on this clip is examined in [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md).
 
 The 630-02 contact sheet (frames 8, 10, 13, 16, 20, 26, 32, 38) shows the right hand rising from the bottom of the frame, staying high around frames 15-20, and coming back down by frame 38. The left hand appears from frame 9 and is gone after frame 27.
 
 ### Frame alignment at two hand positions
 
-`--verify-frames 10 18` on 630-02. Pixel values are in the 162x108 source frame; upscaled (x4) values are in `630-02_cr_0.1_verify.json`.
+`--verify-frames 10 18` on 630-02 (frames 9-11 and 17-19 reported).
 
-| Frame | right_hand wrist (mask, norm x/y, px) | left_hand wrist (mask, norm x/y, px) |
-|---|---|---|
-| 9 | 1, (0.308, 0.820), (49.9, 88.6) | 1, (0.606, 0.923), (98.1, 99.7) |
-| **10** | **1, (0.314, 0.730), (50.9, 78.9)** | **1, (0.627, 0.882), (101.6, 95.2)** |
-| 11 | 1, (0.327, 0.667), (53.0, 72.1) | 1, (0.618, 0.860), (100.1, 92.9) |
-| 17 | 1, (0.377, 0.570), (61.1, 61.6) | 1, (0.578, 0.780), (93.7, 84.3) |
-| **18** | **1, (0.378, 0.573), (61.3, 61.9)** | **1, (0.580, 0.780), (94.0, 84.3)** |
-| 19 | 1, (0.375, 0.579), (60.8, 62.5) | 1, (0.582, 0.781), (94.3, 84.4) |
+- **Frame 10.** The right hand is rising quickly, so a one-frame shift would put the drawn wrist visibly off the hand. In `630-02_cr_0.1_verify_frame_010.png` the drawn skeleton lies on the hand in the raw frame.
+- **Frame 18.** The hand is near its highest point, and the drawing again lies on the hand.
+- The two frames show the hand at clearly different heights. All six reported frames have mask 1 for both hands.
 
-At frame 10 the right hand is rising quickly (wrist y 0.820 → 0.730 → 0.667 over frames 9-11, about 7-10 source pixels per frame), so a one-frame shift would put the drawn wrist visibly off the hand. In `630-02_cr_0.1_verify_frame_010.png` the drawn skeleton lies on the hand in the raw frame. At frame 18 the hand is near its highest point (y ≈ 0.57) and the drawing again lies on the hand. The two frames show the hand at clearly different heights (about 17 source pixels apart). All six frames have mask 1 for both hands.
+Result: alignment confirmed at both frames (2/2). Only this aggregate result is kept in the repository. The frame-level wrist values (normalized and pixel coordinates for frames 9-11 and 17-19) are in `630-02_cr_0.1_verify.json` and the verify PNGs, which are attached to the team-restricted SB-61 Jira issue.
 
-Evidence files (kept outside the repository; shared with team reviewers on the team's restricted Confluence page): `630-02_cr_0.1_contact_sheet.png`, `630-02_cr_0.1_verify_frame_010.png`, `630-02_cr_0.1_verify_frame_018.png`, `630-02_cr_0.1_verify.json` and `630-02_cr_0.1_run.json` from one run directory; `711-01_cr_0.1_contact_sheet.png` and `711-01_cr_0.1_run.json` for the robustness run.
+Evidence files (kept outside the repository; shared with the team as attachments on the team-restricted SB-61 Jira issue): `630-02_cr_0.1_contact_sheet.png`, `630-02_cr_0.1_verify_frame_010.png`, `630-02_cr_0.1_verify_frame_018.png`, `630-02_cr_0.1_verify.json` and `630-02_cr_0.1_run.json` from one run directory; `711-01_cr_0.1_contact_sheet.png` and `711-01_cr_0.1_run.json` for the robustness run.
 
 ## 8. Known limitations
 
 - **Small source videos.** The clips are 162x108, so outputs are upscaled (default x4, bicubic). Landmark points are drawn at the upscaled resolution; their accuracy is limited by the source resolution.
-- **Missing hands.** Only the basic rule is applied here: a hand with mask 0 is not drawn. Missing-state indicators, stale-state tests and the demo walkthrough are tracked in [SB-66](https://el-dili.atlassian.net/browse/SB-66) (711-01 is the clip for that work).
+- **Missing hands.** Only the basic rule is applied in SB-61: a hand with mask 0 is not drawn. Missing-state indicators, the no-stale and resume checks and the demo walkthrough are documented in [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md) ([SB-66](https://el-dili.atlassian.net/browse/SB-66)).
 - **Hands only.** Pose and face landmarks are stored in the `.npz` but not drawn.
 - **App and classifier integration** of the overlay is reserved for Sprint 6.
 - **Whole clip in memory.** All frames are decoded into memory; this is fine for short sign clips but not meant for long or high-resolution recordings.

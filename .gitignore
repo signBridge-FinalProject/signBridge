@@ -24,4 +24,10 @@ data/local/
 *.mp4
 overlay_out/
 sb61_out/
+
+# SB-66: missing-hand demo outputs and the generated fixture (video, .npz,
+# CSV/JSON/PNG evidence). Only the generator script and its specification are
+# committed. MJPG .avi is the fixture's documented codec fallback.
+*.avi
+sb66_out/
 .pytest_cache/
