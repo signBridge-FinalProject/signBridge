@@ -6,6 +6,28 @@ On 7 December 2026, Ceren's local run produced landmark files for all 365 traini
 
 Following [SB-60](https://el-dili.atlassian.net/browse/SB-60) and the scope agreed with Kutay for [SB-64](https://el-dili.atlassian.net/browse/SB-64), select every labelled colour video for HASTANE (83), DOKTOR (52) and YARDIM (211) from the original training and validation splits of the [SB-46 verified copy](https://el-dili.atlassian.net/browse/SB-46). Preserve split assignments and verify that signer sets do not overlap. No per-class cap was used for extraction. The 120-clip training subset is a downstream selection.
 
+A reproducible way to filter the pilot classes before extraction is to select rows from the normalised headerless `sample_id,class_id` label file, then keep only matching colour videos for each split:
+
+```python
+# labels maps sample IDs to class IDs for this split.
+# color_videos contains *_color.mp4 paths from the same split.
+allowed = {52, 83, 211}
+selected_labels = {sid: cid for sid, cid in labels.items() if cid in allowed}
+selected_videos = [
+    path for path in color_videos
+    if sample_id_from_filename(path.name) in selected_labels
+]
+```
+
+Stage only `selected_videos` in a private folder for that split, and write the corresponding filtered labels CSV. Then run the extractor on each staging folder, for example in PowerShell (replace `<private>` with the authorised local data root):
+
+```powershell
+python ml/eval/extract_landmarks.py --videos "<private>\selected\train" --glob "*_color.mp4" --labels "<private>\selected\train-labels.csv" --split train --out "<private>\landmarks\train"
+python ml/eval/extract_landmarks.py --videos "<private>\selected\val" --glob "*_color.mp4" --labels "<private>\selected\val-labels.csv" --split val --out "<private>\landmarks\val"
+```
+
+The extractor processes every matching file in `--videos`; `--labels` adds class metadata and does not filter the input videos. Keep the staging folders and label files outside Git.
+
 The run used the [SB-50 extractor](../../ml/eval/extract_landmarks.py) with Python 3.11.9 and MediaPipe Holistic 0.10.9 on Windows. Each compressed NumPy file contains 1,662 feature values per decoded frame (pose, face and two hands) and four presence flags. Missing groups are zero-filled and identified by the mask.
 
 ## Results and checks
