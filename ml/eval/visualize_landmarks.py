@@ -1,45 +1,49 @@
 """Hand landmark overlay for one local video and its SB-50 .npz (Jira SB-61).
 
 Draws the MediaPipe Holistic hand landmarks stored by ``extract_landmarks.py``
-(SB-50) onto the matching video frames and writes:
+(SB-50) onto the matching video frames. Every run writes into its own new run
+directory ``<out>/<clip stem>/<run id>/``:
 
 - an upscaled, annotated MP4 at the source FPS,
-- a contact sheet PNG of selected frames,
-- one PNG per selected frame,
+- a contact sheet PNG and one PNG per selected frame,
 - optionally, for ``--verify-frames``, a raw-vs-overlay PNG per frame and the
   wrist coordinates and masks at frames i-1, i, i+1 (printed and saved as JSON),
-- a run record JSON with the checks, warnings and output paths.
+- a run record JSON listing the checks, warnings and every file of the run.
 
 Alignment is by frame index only: ``keypoints[i]`` is drawn on the i-th decoded
 frame. Timestamps are only used for the on-frame label (t = i / source_fps).
 A hand is drawn only when its mask value is 1; zero-filled hands (mask 0) are
 never drawn. Fuller missing-hand handling is out of scope here (SB-66).
 
-The pure helpers (layout offsets, pixel conversion, checks, config) need only
-numpy. OpenCV is imported inside the rendering functions so tests and other
-modules can use the helpers without it.
+Before anything is created, every destination of the run is resolved
+(symlinks followed) and the run is refused if any of them lies inside a git
+working tree without being gitignored there.
+
+The pure helpers (layout offsets, pixel conversion, checks, config, output
+guard) need only numpy and the standard library. OpenCV is imported inside the
+rendering functions.
 
 Usage:
     python ml/eval/visualize_landmarks.py --video VIDEO.mp4 \
         --landmarks VIDEO.npz --out OUT_DIR [--scale 4] \
         [--frames 8 10 13 ...] [--draw both] [--verify-frames 10 18] \
-        [--grid-cols 4] [--allow-frame-mismatch] [--config overlay.json]
-
-Videos, .npz files and the generated MP4/PNG outputs must stay outside the
-repository. Like SB-50, the script refuses to write inside the repository
-unless the output folder is gitignored.
+        [--grid-cols 4] [--allow-frame-mismatch] [--run-id ID] \
+        [--config overlay.json]
 """
 
 import argparse
 import datetime as dt
 import json
 import platform
+import re
+import secrets
+import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 
-from extract_landmarks import read_npz, unsafe_output_paths
+from extract_landmarks import read_npz
 from landmark_layout import HAND_CONNECTIONS, HAND_WRIST
 
 EXPECTED_LAYOUT = "legacy_holistic_543"
@@ -50,17 +54,21 @@ DEFAULT_GRID_COLS = 4
 DEFAULT_SHEET_FRAMES = 8
 BBOX_PAD_PX = 3  # bounding-box padding in source-video pixels (before upscaling)
 
+# Clip stems and run ids become directory names: letters, digits, '.', '_'
+# and '-' only, starting with a letter or digit, and never containing "..".
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
 # BGR colours. MediaPipe's left_hand / right_hand naming is kept as stored.
 HAND_COLORS = {"left_hand": (0, 165, 255),    # orange
                "right_hand": (255, 191, 0)}   # blue
 HAND_LABELS = {"left_hand": "left_hand", "right_hand": "right_hand"}
 
-CONFIG_KEYS = ("video", "landmarks", "out", "scale", "frames", "draw",
-               "verify_frames", "grid_cols", "allow_frame_mismatch")
 CONFIG_PATH_KEYS = ("video", "landmarks", "out")
+CONFIG_KEYS = CONFIG_PATH_KEYS + ("scale", "frames", "draw", "verify_frames",
+                                  "grid_cols", "allow_frame_mismatch", "run_id")
 DEFAULTS = {"scale": DEFAULT_SCALE, "frames": None, "draw": "both",
             "verify_frames": None, "grid_cols": DEFAULT_GRID_COLS,
-            "allow_frame_mismatch": False}
+            "allow_frame_mismatch": False, "run_id": None}
 
 
 class OverlayError(Exception):
@@ -218,6 +226,10 @@ def format_wrist_table(records, centre, scale):
     return "\n".join(lines)
 
 
+# --------------------------------------------------------------------------
+# Configuration
+# --------------------------------------------------------------------------
+
 def load_config(path):
     """Read a JSON config. Relative paths are resolved against the config folder."""
     path = Path(path)
@@ -267,6 +279,134 @@ def merge_settings(args, cfg=None):
             out[key] = [int(v) for v in out[key]]
     out["allow_frame_mismatch"] = bool(out["allow_frame_mismatch"])
     return out
+
+
+# --------------------------------------------------------------------------
+# Output destinations and the repository guard
+# --------------------------------------------------------------------------
+
+def is_safe_name(name):
+    return bool(SAFE_NAME.match(name)) and ".." not in name
+
+
+def validate_name(name, what):
+    if not is_safe_name(name):
+        raise OverlayError(f"{what} {name!r} is not allowed: use only letters, digits, "
+                           "'.', '_' and '-', start with a letter or digit, and no '..'")
+    return name
+
+
+def new_run_id():
+    """UTC timestamp plus a short random suffix, e.g. 20261209T101530Z-3f9a1c."""
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stamp}-{secrets.token_hex(3)}"
+
+
+def plan_outputs(out_root, stem, run_id, sheet_frames, verify_frames):
+    """Every directory and file this run will create, before anything is written.
+
+    Returns (run_dir, dirs, files) where ``files`` maps an artifact name to a
+    path (or a list of paths for frame and verify PNGs).
+    """
+    run_dir = Path(out_root) / stem / run_id
+    dirs = [Path(out_root), Path(out_root) / stem, run_dir]
+    files = {"overlay_mp4": run_dir / f"{stem}_overlay.mp4"}
+    if sheet_frames:
+        dirs.append(run_dir / "frames")
+        files["contact_sheet"] = run_dir / f"{stem}_contact_sheet.png"
+        files["frame_pngs"] = [run_dir / "frames" / f"{stem}_frame_{i:03d}.png"
+                               for i in sheet_frames]
+    if verify_frames:
+        files["verify_pngs"] = [run_dir / f"{stem}_verify_frame_{i:03d}.png"
+                                for i in verify_frames]
+        files["verify_json"] = run_dir / f"{stem}_verify.json"
+    files["run_json"] = run_dir / f"{stem}_run.json"
+    return run_dir, dirs, files
+
+
+def planned_destinations(dirs, files):
+    """[(path, is_dir)] for every planned directory and file."""
+    dests = [(d, True) for d in dirs]
+    for value in files.values():
+        for p in (value if isinstance(value, list) else [value]):
+            dests.append((p, False))
+    return dests
+
+
+def resolve_destination(path):
+    """Absolute path with symlinks followed and '..' removed.
+
+    The nearest existing ancestor is resolved by the OS (following symlinks);
+    the parts below it do not exist yet, so they are appended lexically.
+    """
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    tail, cur = [], p
+    while not (cur.exists() or cur.is_symlink()) and cur.parent != cur:
+        tail.append(cur.name)
+        cur = cur.parent
+    base = cur.resolve()
+    for part in reversed(tail):
+        if part == "..":
+            base = base.parent
+        elif part not in ("", "."):
+            base = base / part
+    return base
+
+
+def _nearest_existing_dir(path):
+    cur = Path(path)
+    while not cur.is_dir() and cur.parent != cur:
+        cur = cur.parent
+    return cur
+
+
+def git_checkout_root(path):
+    """Top folder of the git working tree containing ``path``, or None.
+
+    Asks git from the nearest existing ancestor. If git is not installed or
+    fails, falls back to looking for a ``.git`` entry, so any checkout is found.
+    """
+    start = _nearest_existing_dir(path)
+    try:
+        res = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=False)
+    except (FileNotFoundError, OSError):
+        res = None
+    if res is not None and res.returncode == 0 and res.stdout.strip():
+        return Path(res.stdout.strip()).resolve()
+    for candidate in [start, *start.parents]:
+        if (candidate / ".git").exists():
+            return candidate.resolve()
+    return None
+
+
+def git_ignores(root, path, is_dir):
+    """True only if git confirms that ``path`` is ignored in checkout ``root``."""
+    rel = Path(path).relative_to(root).as_posix()
+    if rel in ("", "."):
+        return False
+    if is_dir:
+        rel += "/"
+    try:
+        res = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--", rel],
+                             capture_output=True, check=False)
+    except (FileNotFoundError, OSError):
+        return False  # cannot confirm -> not ignored (conservative)
+    return res.returncode == 0
+
+
+def unsafe_destinations(destinations):
+    """[(resolved path, checkout root)] for destinations inside a git working
+    tree that git does not report as ignored."""
+    unsafe = []
+    for path, is_dir in destinations:
+        resolved = resolve_destination(path)
+        root = git_checkout_root(resolved)
+        if root is not None and not git_ignores(root, resolved, is_dir):
+            unsafe.append((resolved, root))
+    return unsafe
 
 
 # --------------------------------------------------------------------------
@@ -449,25 +589,21 @@ def warn(msg, warnings):
     print(f"WARNING: {msg}", file=sys.stderr)
 
 
-def run(settings, argv_for_record=None):
+def run(settings):
     import cv2
 
-    video, npz_path, out_root = Path(settings["video"]), Path(settings["landmarks"]), Path(settings["out"])
+    video, npz_path = Path(settings["video"]), Path(settings["landmarks"])
+    out_root = Path(settings["out"])
     scale, draw = settings["scale"], settings["draw"]
     warnings = []
-
-    unsafe = unsafe_output_paths([(out_root, True)])
-    if unsafe:
-        print("WARNING: the output folder is inside the git repository and not gitignored; "
-              f"refusing to write video-derived files there: {unsafe[0]}\n"
-              "Use a folder outside the repository (or a gitignored one such as overlay_out/).",
-              file=sys.stderr)
-        return 2
 
     if not npz_path.is_file():
         raise OverlayError(f"landmark file not found: {npz_path}")
     if not video.is_file():
         raise OverlayError(f"video not found: {video}")
+    stem = validate_name(video.stem, "clip stem (from the video file name)")
+    run_id = (validate_name(settings["run_id"], "--run-id") if settings.get("run_id")
+              else new_run_id())
 
     keypoints, mask, meta = read_npz(npz_path)
     check_layout(meta)
@@ -486,14 +622,15 @@ def run(settings, argv_for_record=None):
         warn(name_warning, warnings)
 
     frames, video_fps, src_w, src_h = read_video(video)
-    problems = check_frame_counts(len(frames), meta, keypoints.shape[0])
+    frames_decoded, landmark_rows = len(frames), int(keypoints.shape[0])
+    problems = check_frame_counts(frames_decoded, meta, landmark_rows)
     if problems:
         if not settings["allow_frame_mismatch"]:
             raise OverlayError("frame count mismatch: " + "; ".join(problems)
                                + " (use --allow-frame-mismatch to draw the overlapping frames only)")
         for p in problems:
             warn(p + " (--allow-frame-mismatch: drawing overlapping frames only)", warnings)
-    n = min(len(frames), keypoints.shape[0])
+    n_drawn = min(frames_decoded, landmark_rows)
 
     fps = float(meta.get("source_fps") or video_fps or 25.0)
     if video_fps and abs(video_fps - fps) > 0.01:
@@ -504,61 +641,61 @@ def run(settings, argv_for_record=None):
              "pixel conversion uses the decoded video size", warnings)
         width, height = src_w, src_h
 
-    sheet_frames = settings["frames"] if settings["frames"] is not None else default_sheet_frames(n)
-    check_frame_indices(sheet_frames, n, "--frames")
+    sheet_frames = (settings["frames"] if settings["frames"] is not None
+                    else default_sheet_frames(n_drawn))
+    check_frame_indices(sheet_frames, n_drawn, "--frames")
     verify_frames = settings["verify_frames"] or []
-    check_frame_indices(verify_frames, n, "--verify-frames")
+    check_frame_indices(verify_frames, n_drawn, "--verify-frames")
 
-    stem = video.stem
-    out_dir = out_root / stem
-    (out_dir / "frames").mkdir(parents=True, exist_ok=True)
+    # Plan and check every destination before creating anything.
+    run_dir, dirs, files = plan_outputs(out_root, stem, run_id, sheet_frames, verify_frames)
+    unsafe = unsafe_destinations(planned_destinations(dirs, files))
+    if unsafe:
+        print("ERROR: refusing to write video-derived files inside a git working tree "
+              "(not gitignored there). Nothing was created. Offending destinations:",
+              file=sys.stderr)
+        for resolved, root in unsafe:
+            print(f"  {resolved}  (checkout: {root})", file=sys.stderr)
+        print("Use an output folder outside any checkout, or a gitignored one.", file=sys.stderr)
+        return 2
+
+    run_dir.mkdir(parents=True, exist_ok=False)
+    if sheet_frames:
+        (run_dir / "frames").mkdir(exist_ok=False)
 
     # Frame i of the decoded video gets row i of the .npz (index alignment).
     overlays = [draw_overlay(frames[i], keypoints[i], mask[i], meta, slices, scale, draw, i, fps)
-                for i in range(n)]
+                for i in range(n_drawn)]
 
-    outputs = {}
-    mp4_path = out_dir / f"{stem}_overlay.mp4"
-    write_video(mp4_path, overlays, fps)
-    outputs["overlay_mp4"] = str(mp4_path)
-
-    frame_pngs = []
-    for i in sheet_frames:
-        p = out_dir / "frames" / f"{stem}_frame_{i:03d}.png"
+    write_video(files["overlay_mp4"], overlays, fps)
+    for i, p in zip(sheet_frames, files.get("frame_pngs", [])):
         write_png(p, overlays[i])
-        frame_pngs.append(str(p))
-    outputs["frame_pngs"] = frame_pngs
-
     if sheet_frames:
         sheet = contact_sheet([(i, fps, overlays[i]) for i in sheet_frames], settings["grid_cols"],
                               title=f"{video.name}  ({src_w}x{src_h} x{scale}, {fps:g} fps, draw={draw})")
-        sheet_path = out_dir / f"{stem}_contact_sheet.png"
-        write_png(sheet_path, sheet)
-        outputs["contact_sheet"] = str(sheet_path)
+        write_png(files["contact_sheet"], sheet)
 
     verification = []
-    for i in verify_frames:
+    for i, p in zip(verify_frames, files.get("verify_pngs", [])):
         records = wrist_neighbourhood(keypoints, mask, meta, slices, i, width, height, scale)
-        panel = verify_panel(upscale(frames[i], scale), overlays[i], i, scale, records)
-        p = out_dir / f"{stem}_verify_frame_{i:03d}.png"
-        write_png(p, panel)
-        verification.append({"frame": i, "png": str(p), "wrists": records})
+        write_png(p, verify_panel(upscale(frames[i], scale), overlays[i], i, scale, records))
+        verification.append({"frame": i, "png": p.name, "wrists": records})
         print(f"\nVerify frame {i} (t={i / fps:.3f}s), wrists at frames i-1, i, i+1:")
         print(format_wrist_table(records, i, scale))
     if verification:
-        vpath = out_dir / f"{stem}_verify.json"
-        with open(vpath, "w", encoding="utf-8") as fh:
+        with files["verify_json"].open("w", encoding="utf-8") as fh:
             json.dump({"video": video.name, "scale": scale, "frames": verification}, fh, indent=2)
-        outputs["verify_pngs"] = [v["png"] for v in verification]
-        outputs["verify_json"] = str(vpath)
 
-    hand_frames = {name: int(mask[:n, mask_column(meta, name)].sum()) for name in HAND_GROUPS}
+    outputs = {k: ([str(p) for p in v] if isinstance(v, list) else str(v))
+               for k, v in files.items()}
+    hand_frames = {name: int(mask[:n_drawn, mask_column(meta, name)].sum()) for name in HAND_GROUPS}
     record = {
-        "command": " ".join(argv_for_record or [Path(sys.argv[0]).name] + sys.argv[1:]),
+        "command": " ".join([Path(sys.argv[0]).name] + sys.argv[1:]),
+        "run_id": run_id, "run_dir": str(run_dir),
         "video": video.name, "landmarks": npz_path.name,
         "layout_name": meta.get("layout_name"),
-        "frames_decoded": len(frames), "keypoint_rows": int(keypoints.shape[0]),
-        "meta_frame_count": meta.get("frame_count"), "frames_drawn": n,
+        "frames_decoded": frames_decoded, "keypoint_rows": landmark_rows,
+        "meta_frame_count": meta.get("frame_count"), "frames_drawn": n_drawn,
         "fps": fps, "source_size": [src_w, src_h], "scale": scale, "draw": draw,
         "sheet_frames": sheet_frames, "verify_frames": verify_frames,
         "frames_with_hand_drawn": hand_frames,
@@ -568,19 +705,19 @@ def run(settings, argv_for_record=None):
                      "numpy": np.__version__},
         "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
     }
-    run_path = out_dir / f"{stem}_run.json"
-    with open(run_path, "w", encoding="utf-8") as fh:
+    with files["run_json"].open("w", encoding="utf-8") as fh:
         json.dump(record, fh, indent=2, ensure_ascii=False)
 
-    print(f"\n{video.name}: drew {n} frames "
+    print(f"\n{video.name}: drew {n_drawn} frames "
           f"(left_hand in {hand_frames['left_hand']}, right_hand in {hand_frames['right_hand']}); "
           f"{len(warnings)} warning(s)")
-    print(f"Overlay video:  {mp4_path}")
-    if "contact_sheet" in outputs:
-        print(f"Contact sheet:  {outputs['contact_sheet']}")
-    for p in outputs.get("verify_pngs", []):
+    print(f"Run directory:  {run_dir}")
+    print(f"Overlay video:  {files['overlay_mp4']}")
+    if "contact_sheet" in files:
+        print(f"Contact sheet:  {files['contact_sheet']}")
+    for p in files.get("verify_pngs", []):
         print(f"Verify PNG:     {p}")
-    print(f"Run record:     {run_path}")
+    print(f"Run record:     {files['run_json']}")
     return 0
 
 
@@ -591,7 +728,7 @@ def parse_args(argv=None):
                     + " (command-line values take precedence)")
     ap.add_argument("--video", help="source video file")
     ap.add_argument("--landmarks", help="SB-50 .npz file for the same video")
-    ap.add_argument("--out", help="output folder (a <video stem>/ subfolder is created)")
+    ap.add_argument("--out", help="output root; each run writes to <out>/<video stem>/<run id>/")
     ap.add_argument("--scale", type=int, help=f"integer upscaling factor (default {DEFAULT_SCALE})")
     ap.add_argument("--frames", type=int, nargs="+",
                     help="frame indices for the PNGs and contact sheet "
@@ -603,6 +740,9 @@ def parse_args(argv=None):
                     help=f"contact sheet columns (default {DEFAULT_GRID_COLS})")
     ap.add_argument("--allow-frame-mismatch", dest="allow_frame_mismatch", action="store_true",
                     help="warn instead of failing when video and .npz frame counts differ")
+    ap.add_argument("--run-id", dest="run_id",
+                    help="name of the new run directory (default: UTC timestamp + random suffix); "
+                         "must not exist yet")
     return ap.parse_args(argv)
 
 

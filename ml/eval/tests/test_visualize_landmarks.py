@@ -1,12 +1,18 @@
 """SB-61 checks for the hand landmark overlay, using synthetic data only.
 
 A small .npz and a few-frame video are generated inside pytest's tmp_path; no
-real video or dataset file is used or added to the repository. OpenCV is
-imported inside the tests that need it, so this module can be collected
-without importing cv2 (the SB-50 tests check that it was not imported).
+real video or dataset file is used or added to the repository, and nothing is
+written inside the real checkout. OpenCV is imported inside the tests that need
+it, so this module can be collected without importing cv2 (the SB-50 tests
+check that it was not imported). Paths are built with pathlib so the tests
+behave the same on Windows and macOS.
 Run from the repository root:  python -m pytest ml/eval/tests -v
 """
+import hashlib
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -22,8 +28,11 @@ from landmark_layout import GROUPS, HAND_CONNECTIONS  # noqa: E402
 W, H = 160, 120          # synthetic video size
 N_FRAMES = 6
 SQUARE = 10              # white square side, source pixels
+RUN = "r1"               # fixed run id used by most tests
 HAND_BGR = np.array(vl.HAND_COLORS["right_hand"])
 LEFT_BGR = np.array(vl.HAND_COLORS["left_hand"])
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
 def square_centre(i):
@@ -73,20 +82,64 @@ def write_video(cv2, path, frames=N_FRAMES):
 
 @pytest.fixture
 def clip(tmp_path, cv2):
-    video = tmp_path / "synthetic.mp4"
+    src = tmp_path / "src"
+    src.mkdir()
+    video = src / "synthetic.mp4"
     write_video(cv2, video)
     kp, mask = make_landmarks()
-    npz = tmp_path / "synthetic.npz"
+    npz = src / "synthetic.npz"
     el.write_npz(npz, kp, mask, make_meta())
     return video, npz, kp, mask
+
+
+def mismatch_clip(tmp_path, cv2, frames, rows):
+    """Video with ``frames`` frames and an .npz with ``rows`` rows."""
+    src = tmp_path / "src"
+    src.mkdir(exist_ok=True)
+    video = src / "synthetic.mp4"
+    write_video(cv2, video, frames=frames)
+    kp, mask = make_landmarks(rows=rows)
+    npz = src / "synthetic.npz"
+    el.write_npz(npz, kp, mask, make_meta(frames=rows))
+    return video, npz
 
 
 def run_cli(*args):
     return vl.main([str(a) for a in args])
 
 
+def run_dir(out, run_id=RUN):
+    return out / "synthetic" / run_id
+
+
 def colour_pixels(img, bgr, tol=40):
     return np.all(np.abs(img.astype(int) - bgr) <= tol, axis=2)
+
+
+def snapshot(root):
+    """{relative posix path: (mtime_ns, size, sha256 or None)} for everything under root."""
+    state = {}
+    for d, dirs, files in os.walk(root):
+        for name in dirs + files:
+            p = Path(d) / name
+            st = p.lstat()
+            digest = (hashlib.sha256(p.read_bytes()).hexdigest()
+                      if p.is_file() and not p.is_symlink() else None)
+            state[p.relative_to(root).as_posix()] = (st.st_mtime_ns, st.st_size, digest)
+    return state
+
+
+def git_init(path):
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True, capture_output=True)
+    return path
+
+
+def make_dir_symlink(link, target):
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create directory symlinks on this platform/account: {exc}")
 
 
 # --- layout offsets -------------------------------------------------------
@@ -172,9 +225,9 @@ def test_frame_count_mismatch_detected():
     assert len(vl.check_frame_counts(6, meta, 5)) == 1
 
 
-def test_video_name_check():
-    assert vl.check_video_name(make_meta("a.mp4"), "/x/a.mp4") is None
-    assert "b.mp4" in vl.check_video_name(make_meta("a.mp4"), "/x/b.mp4")
+def test_video_name_check(tmp_path):
+    assert vl.check_video_name(make_meta("a.mp4"), tmp_path / "a.mp4") is None
+    assert "b.mp4" in vl.check_video_name(make_meta("a.mp4"), tmp_path / "b.mp4")
 
 
 def test_present_hands_uses_the_mask_not_the_coordinates():
@@ -197,25 +250,8 @@ def test_wrist_neighbourhood_reports_i_minus_1_to_i_plus_1():
         assert r["right_hand"]["px"] == pytest.approx([cx, cy], abs=0.05)
         assert r["right_hand"]["px_scaled"] == pytest.approx([4 * cx, 4 * cy], abs=0.2)
         assert r["left_hand"]["mask"] == 0
-    assert [r["frame"] for r in vl.wrist_neighbourhood(kp, mask, meta, s, 0, W, H, 4)] == [0, 1]
-
-
-def test_config_merging(tmp_path):
-    cfg_path = tmp_path / "cfg" / "overlay.json"
-    cfg_path.parent.mkdir()
-    cfg_path.write_text(json.dumps({"video": "v.mp4", "landmarks": "/abs/v.npz", "out": "out",
-                                    "scale": 3, "frames": [1, 2]}))
-    cfg = vl.load_config(cfg_path)
-    assert cfg["video"] == str((cfg_path.parent / "v.mp4").resolve())
-    assert cfg["landmarks"] == "/abs/v.npz"
-    s = vl.merge_settings(vl.parse_args(["--scale", "5"]), cfg)
-    assert s["scale"] == 5 and s["frames"] == [1, 2] and s["draw"] == "both"
-    assert s["allow_frame_mismatch"] is False
-    cfg_path.write_text(json.dumps({"vidoe": "typo.mp4"}))
-    with pytest.raises(vl.OverlayError, match="unknown keys"):
-        vl.load_config(cfg_path)
-    with pytest.raises(vl.OverlayError, match="--video"):
-        vl.merge_settings(vl.parse_args(["--out", "x"]), None)
+    first = vl.wrist_neighbourhood(kp, mask, meta, s, 0, W, H, 4)
+    assert [r["frame"] for r in first] == [0, 1]
 
 
 # --- drawing and frame alignment (synthetic video) ----------------------------
@@ -236,7 +272,7 @@ def test_mask0_hand_is_not_drawn(cv2):
     assert drawn.shape == (2 * H, 2 * W, 3)
 
 
-def test_keypoints_i_are_drawn_on_frame_i(clip, tmp_path, monkeypatch):
+def test_keypoints_i_are_drawn_on_frame_i(clip, tmp_path, monkeypatch, cv2):
     """End to end: in the PNG for frame i, the drawn hand sits on frame i's own
     square (not on the square of frame i-1 or i+1)."""
     video, npz, kp, _ = clip
@@ -246,11 +282,9 @@ def test_keypoints_i_are_drawn_on_frame_i(clip, tmp_path, monkeypatch):
     scale = 2
     out = tmp_path / "out"
     assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--scale", scale,
-                   "--draw", "landmarks", "--frames", *range(N_FRAMES)) == 0
-    import cv2
-
+                   "--draw", "landmarks", "--run-id", RUN, "--frames", *range(N_FRAMES)) == 0
     for i in range(N_FRAMES):
-        img = cv2.imread(str(out / "synthetic" / "frames" / f"synthetic_frame_{i:03d}.png"))
+        img = cv2.imread(str(run_dir(out) / "frames" / f"synthetic_frame_{i:03d}.png"))
         assert img.shape == (H * scale, W * scale, 3)
         ys, xs = np.nonzero(colour_pixels(img, HAND_BGR))
         assert len(xs) > 0
@@ -266,22 +300,20 @@ def test_keypoints_i_are_drawn_on_frame_i(clip, tmp_path, monkeypatch):
         assert img[cy, cx + SQUARE - 2].mean() > 180
 
 
-def test_full_run_writes_outputs(clip, tmp_path):
+def test_full_run_writes_outputs(clip, tmp_path, cv2):
     video, npz, _, _ = clip
     out = tmp_path / "out"
-    assert run_cli("--video", video, "--landmarks", npz, "--out", out,
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN,
                    "--verify-frames", 2, 4) == 0
-    d = out / "synthetic"
+    d = run_dir(out)
     assert (d / "synthetic_overlay.mp4").is_file()
     assert (d / "synthetic_contact_sheet.png").is_file()
     assert (d / "synthetic_verify_frame_002.png").is_file()
-    rec = json.loads((d / "synthetic_run.json").read_text())
+    rec = json.loads((d / "synthetic_run.json").read_text(encoding="utf-8"))
     assert rec["frames_drawn"] == N_FRAMES and rec["warnings"] == []
     assert rec["frames_with_hand_drawn"] == {"left_hand": 0, "right_hand": N_FRAMES}
-    ver = json.loads((d / "synthetic_verify.json").read_text())
+    ver = json.loads((d / "synthetic_verify.json").read_text(encoding="utf-8"))
     assert [r["frame"] for r in ver["frames"][0]["wrists"]] == [1, 2, 3]
-    import cv2
-
     cap = cv2.VideoCapture(str(d / "synthetic_overlay.mp4"))
     count = 0
     while cap.read()[0]:
@@ -292,18 +324,14 @@ def test_full_run_writes_outputs(clip, tmp_path):
 
 
 def test_frame_count_mismatch_fails_unless_allowed(tmp_path, cv2, capsys):
-    video = tmp_path / "synthetic.mp4"
-    write_video(cv2, video, frames=N_FRAMES)
-    kp, mask = make_landmarks(rows=N_FRAMES - 1)
-    npz = tmp_path / "synthetic.npz"
-    el.write_npz(npz, kp, mask, make_meta(frames=N_FRAMES - 1))
+    video, npz = mismatch_clip(tmp_path, cv2, frames=N_FRAMES, rows=N_FRAMES - 1)
     out = tmp_path / "out"
     assert run_cli("--video", video, "--landmarks", npz, "--out", out) == 1
     assert "frame count mismatch" in capsys.readouterr().err
-    assert not (out / "synthetic").exists()
+    assert not out.exists()
     assert run_cli("--video", video, "--landmarks", npz, "--out", out,
-                   "--allow-frame-mismatch") == 0
-    rec = json.loads((out / "synthetic" / "synthetic_run.json").read_text())
+                   "--run-id", RUN, "--allow-frame-mismatch") == 0
+    rec = json.loads((run_dir(out) / "synthetic_run.json").read_text(encoding="utf-8"))
     assert rec["frames_drawn"] == N_FRAMES - 1 and len(rec["warnings"]) == 2
 
 
@@ -328,3 +356,113 @@ def test_out_of_range_frame_rejected(clip, tmp_path, capsys):
 
 def test_layout_groups_unchanged_by_sb61():
     assert [g[0] for g in GROUPS] == ["pose", "face", "left_hand", "right_hand"]
+
+
+def test_config_merging(tmp_path):
+    cfg_path = tmp_path / "cfg" / "overlay.json"
+    cfg_path.parent.mkdir()
+    cfg_path.write_text(json.dumps({"video": "v.mp4", "landmarks": "/abs/v.npz", "out": "out",
+                                    "scale": 3, "frames": [1, 2]}))
+    cfg = vl.load_config(cfg_path)
+    assert cfg["video"] == str((cfg_path.parent / "v.mp4").resolve())
+    assert cfg["landmarks"] == "/abs/v.npz"
+    s = vl.merge_settings(vl.parse_args(["--scale", "5"]), cfg)
+    assert s["scale"] == 5 and s["frames"] == [1, 2] and s["draw"] == "both"
+    assert s["allow_frame_mismatch"] is False
+    cfg_path.write_text(json.dumps({"vidoe": "typo.mp4"}))
+    with pytest.raises(vl.OverlayError, match="unknown keys"):
+        vl.load_config(cfg_path)
+    with pytest.raises(vl.OverlayError, match="--video"):
+        vl.merge_settings(vl.parse_args(["--out", "x"]), None)
+
+
+# --- review item 1: final output destinations ---------------------------------
+
+@pytest.mark.parametrize("name", ["..", ".", "a..b", "-x", "a b", "a/b", "a\\b", "", "ä"])
+def test_unsafe_names_rejected(name):
+    with pytest.raises(vl.OverlayError, match="not allowed"):
+        vl.validate_name(name, "clip stem")
+
+
+def test_safe_names_accepted():
+    for name in ("630-02_cr_0.1", "synthetic", "20261209T101530Z-3f9a1c"):
+        assert vl.validate_name(name, "clip stem") == name
+
+
+def test_clip_stem_with_dotdot_is_refused(clip, tmp_path, capsys):
+    video, npz, _, _ = clip
+    odd = video.with_name("x..y.mp4")
+    shutil.copyfile(video, odd)
+    out = tmp_path / "out"
+    assert run_cli("--video", odd, "--landmarks", npz, "--out", out) == 1
+    assert "not allowed" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_planned_outputs_cover_every_file(tmp_path):
+    run_dir_, dirs, files = vl.plan_outputs(tmp_path / "out", "clip", "r1", [1, 2], [2])
+    assert run_dir_ == tmp_path / "out" / "clip" / "r1"
+    paths = [p for p, _ in vl.planned_destinations(dirs, files)]
+    assert run_dir_ in paths and run_dir_ / "frames" in paths
+    names = {p.name for p in paths}
+    assert {"clip_overlay.mp4", "clip_contact_sheet.png", "clip_frame_001.png",
+            "clip_frame_002.png", "clip_verify_frame_002.png", "clip_verify.json",
+            "clip_run.json"} <= names
+
+
+def test_resolve_destination_removes_dotdot_and_follows_symlinks(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    assert vl.resolve_destination(tmp_path / "real" / "new" / ".." / "x" / "f.png") == \
+        (real / "x" / "f.png").resolve()
+    link = tmp_path / "link"
+    make_dir_symlink(link, real)
+    assert vl.resolve_destination(link / "a" / "b.png") == (real / "a" / "b.png").resolve()
+
+
+@needs_git
+def test_refused_when_final_destination_is_a_checkout(clip, tmp_path, capsys):
+    """(a) --out is a plain folder, but <out>/<stem> is itself a git checkout."""
+    video, npz, _, _ = clip
+    out = tmp_path / "out"
+    git_init(out / "synthetic")
+    before = snapshot(tmp_path)
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out) == 2
+    assert "inside a git working tree" in capsys.readouterr().err
+    assert snapshot(tmp_path) == before  # (c) nothing created or changed
+
+
+@needs_git
+def test_refused_when_destination_is_a_symlink_into_a_checkout(clip, tmp_path, capsys):
+    """(b) <out>/<stem> is a symlink that points into a checkout."""
+    video, npz, _, _ = clip
+    checkout = git_init(tmp_path / "checkout")
+    (checkout / "data").mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    make_dir_symlink(out / "synthetic", checkout / "data")
+    before = snapshot(tmp_path)
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out) == 2
+    assert "inside a git working tree" in capsys.readouterr().err
+    assert snapshot(tmp_path) == before  # (c)
+
+
+@needs_git
+def test_refused_when_out_root_inside_checkout(clip, tmp_path):
+    video, npz, _, _ = clip
+    checkout = git_init(tmp_path / "checkout")
+    before = snapshot(tmp_path)
+    assert run_cli("--video", video, "--landmarks", npz,
+                   "--out", checkout / "not_ignored" / "deeper") == 2
+    assert snapshot(tmp_path) == before  # (c)
+
+
+@needs_git
+def test_gitignored_destination_inside_checkout_is_allowed(clip, tmp_path):
+    """(d) a destination that git reports as ignored is still allowed."""
+    video, npz, _, _ = clip
+    checkout = git_init(tmp_path / "checkout")
+    (checkout / ".gitignore").write_text("overlay_out/\n", encoding="utf-8")
+    out = checkout / "overlay_out"
+    assert run_cli("--video", video, "--landmarks", npz, "--out", out, "--run-id", RUN) == 0
+    assert (run_dir(out) / "synthetic_overlay.mp4").is_file()
