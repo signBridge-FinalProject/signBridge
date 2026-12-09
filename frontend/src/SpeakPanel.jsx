@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createBrowserSpeechEngine } from './speech/browserSpeech'
+import { MESSAGES, NO_VOICE, errorMessage } from './speech/messages'
 import { IDLE, createSpeechSession, prepareSpeechText } from './speech/speechSession'
 
 // SB-59: type a Turkish sentence, review it, edit it, then confirm to hear it once.
 // Typing and editing never speak. The text lives only in this component's state.
-
-const NO_VOICE = 'Bu cihazda kullanılabilir yerel Türkçe ses bulunamadı.'
-const MESSAGES = {
-  unsupported: 'Bu tarayıcı sesli okumayı desteklemiyor. Yazdığınız metin korundu.',
-  'no-voice': `${NO_VOICE} Yazdığınız metin korundu.`,
-  playback: 'Seslendirme sırasında bir sorun oluştu. Yazdığınız metin korundu; isterseniz yeniden deneyebilirsiniz.',
-}
 
 export function SpeakPanel() {
   const [step, setStep] = useState('edit') // 'edit' | 'review'
@@ -62,7 +56,7 @@ export function SpeakPanel() {
     speaking: 'Seslendiriliyor.',
     done: 'Seslendirme tamamlandı. İsterseniz yeniden onaylayarak tekrar dinleyebilirsiniz.',
   }[speech.phase]
-  const errorText = speech.phase === 'error' ? MESSAGES[speech.error] : null
+  const errorText = speech.phase === 'error' ? errorMessage(speech.error) : null
   const unavailableText = availability === 'unsupported' ? MESSAGES.unsupported : availability === 'no-voice' ? NO_VOICE : null
 
   return (

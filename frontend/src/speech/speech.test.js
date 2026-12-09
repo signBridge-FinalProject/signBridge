@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createBrowserSpeechEngine, selectTurkishLocalVoice } from './browserSpeech.js'
+import { MESSAGES, errorMessage } from './messages.js'
 import { createSpeechSession, prepareSpeechText } from './speechSession.js'
 
 // These tests use mocks. They check logic only and are NOT evidence of audible playback.
@@ -203,4 +204,9 @@ test('dispose cancels and silences later events', () => {
   assert.equal(engine.cancelCalls, 1)
   assert.deepEqual(phases, ['preparing'])
   assert.equal(session.confirm('Merhaba'), false)
+})
+
+test('known error codes keep their messages; an unknown code falls back to the playback message', () => {
+  for (const code of ['unsupported', 'no-voice', 'playback']) assert.equal(errorMessage(code), MESSAGES[code])
+  for (const code of ['something-new', undefined, null, '', 'toString', '__proto__']) assert.equal(errorMessage(code), MESSAGES.playback)
 })

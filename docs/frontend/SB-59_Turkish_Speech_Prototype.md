@@ -58,7 +58,7 @@ Open <http://127.0.0.1:5173/iki-yonlu>. On Windows PowerShell with script execut
 
 ## 7. Automated results (mocked, not audio evidence)
 
-`npm test` (Node's built-in test runner, no added dependency) runs 17 tests in [`speech.test.js`](../../frontend/src/speech/speech.test.js). They test the speech modules only, against a mocked `speechSynthesis` object; they do not render or run the React component. They cover: no speech when a session is created, empty and whitespace-only text, the confirmed text being passed on (trimmed only), repeated activation producing one speech, selection of only a local Turkish voice, the no-voice and unsupported cases, playback errors, user cancellation ignoring late events, `voiceschanged` listener cleanup, and the browser ending a speech early (`canceled` or `interrupted`) with the real engine and session together: the session becomes ready again, does not record the speech as completed, and a new explicit confirmation starts a new speech. All 17 passed on 9 December 2026. `npm run build` and `git diff --check` also passed.
+`npm test` (Node's built-in test runner, no added dependency) runs 18 tests in [`speech.test.js`](../../frontend/src/speech/speech.test.js). They test the speech modules only, against a mocked `speechSynthesis` object; they do not render or run the React component. They cover: no speech when a session is created, empty and whitespace-only text, the confirmed text being passed on (trimmed only), repeated activation producing one speech, selection of only a local Turkish voice, the no-voice and unsupported cases, playback errors, user cancellation ignoring late events, `voiceschanged` listener cleanup, and the browser ending a speech early (`canceled` or `interrupted`) with the real engine and session together: the session becomes ready again, does not record the speech as completed, and a new explicit confirmation starts a new speech. They also check that an unknown error code falls back to the Turkish playback message (`messages.js`). All 18 passed on 9 December 2026. `npm run build` and `git diff --check` also passed.
 
 The following UI behaviours are not covered by automated tests: typing and editing in the screen, keeping the entered text in the UI, the disabled "İncele" button, focus movement and the status messages. They were checked manually. A manual browser pass with an injected mock exercised the screen (typing stayed silent, the review showed the trimmed sentence, a double click produced one speech, "Düzenle" kept the text and moved focus to the field, and the no-voice case showed the Turkish message with the text preserved). A mock produces no sound, so none of this proves audible playback. The real listening checks are in section 8.
 
@@ -93,8 +93,28 @@ Manual verification reported by Yasmin Malgir. This is the implementer's own che
 
 The mock-based results of section 7 are separate from this table and are not listening evidence. The result applies to this one browser, operating system and voice. It is not generalised to other browsers, phones or voices.
 
+### Follow-up re-check after review (PR #63)
+
+A reviewer asked for a short listening re-check tied to the committed code, and for one long sentence. The results below are a user report by Yasmin Malgir; they are recorded separately from the table above and are not the independent SB-58 verification.
+
+| Field | Value |
+| --- | --- |
+| Code under test | HEAD `c0278cbe5373a66e74747f9e7c0ed64bfc7a090c` plus **uncommitted** changes (`SpeakPanel.jsx`, `speech/speech.test.js`, new `speech/messages.js`). The test was not run on a clean commit. |
+| Tester | Yasmin Malgir (user report) |
+| Test date | Not recorded for this re-check |
+| Browser, operating system, voice | Not re-recorded for this re-check. The values in the table above are not assumed to apply. |
+
+| # | Case | Reported result |
+| --- | --- | --- |
+| 1 | Typing, and pressing "İncele" | No speech. After explicit confirmation the text was spoken once. |
+| 2 | A long Turkish paragraph, spoken after explicit confirmation | Spoken without cutting off up to the phrase "hastaneden ayrılacağım". The paragraph length was not recorded. |
+| 3 | Press "Düzenle" during a replay | Speech stopped and the text was kept. Confirming again after "Düzenle" was not reported in this re-check. |
+
+Chrome long-utterance cut-offs were not seen in this one run. This does not show behaviour for other lengths, browsers or voices. If a long text fails later, the problem will be recorded here first; no automatic splitting, timer or other engine is added in this issue.
+
 ## 9. Known limitations
 
 - Voice availability depends on the device. Some browsers expose no local Turkish voice.
 - The result of this prototype does not show that the sign-to-speech pipeline works.
+- A small render test for the React panel could be considered later. It is not part of this issue.
 - Piper is a possible future candidate only. It is not implemented here.
