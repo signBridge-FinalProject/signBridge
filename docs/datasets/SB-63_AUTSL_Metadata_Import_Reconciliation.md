@@ -10,6 +10,21 @@ The existing SB-51 importer was run against the authorised local AUTSL mapping a
 
 Environment: Python 3.14.3, SQLite 3.50.4. The importer uses Python's standard library.
 
+## Exact import command
+
+The first import was run from the repository root. Private local paths are replaced with `<private>` placeholders. The second run used the same command with only the `--report` path changed.
+
+```powershell
+python backend/db/import_dataset.py `
+  --db "<private>\SignBridge-private\sb63_autsl.sqlite3" `
+  --dataset-version "SB-46-verified-local-copy" `
+  --local-snapshot `
+  --mapping "<private>\AUTSL\verification\class-id-sign-mapping.csv" `
+  --labels "train=<private>\AUTSL\train\train_labels.csv" "validation=<private>\AUTSL\labels\validation\ground_truth.csv" "test=<private>\AUTSL\labels\test\ground_truth.csv" `
+  --expect "train=28142,validation=4418,test=3742,classes=226,signers=43,train_classes=226,validation_classes=226,test_classes=226" `
+  --report "<private>\SignBridge-private\sb63_first_report.json"
+```
+
 ## Reconciliation results
 
 | Split | Samples | Signers | Classes |
