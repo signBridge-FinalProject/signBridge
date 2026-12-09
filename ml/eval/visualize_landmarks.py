@@ -232,20 +232,53 @@ def format_wrist_table(records, centre, scale):
 # Configuration
 # --------------------------------------------------------------------------
 
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_config_value(key, value):
+    """Raise OverlayError unless ``value`` has the exact JSON type ``key`` needs."""
+    if key in CONFIG_PATH_KEYS:
+        ok, want = isinstance(value, str) and value.strip() != "", "a non-empty string path"
+    elif key in ("scale", "grid_cols"):
+        ok, want = _is_int(value) and value >= 1, "a positive integer"
+    elif key in ("frames", "verify_frames"):
+        ok = (isinstance(value, list) and len(value) > 0
+              and all(_is_int(v) and v >= 0 for v in value))
+        want = "a non-empty list of non-negative integers"
+    elif key == "draw":
+        ok, want = value in DRAW_MODES and isinstance(value, str), f"one of {list(DRAW_MODES)}"
+    elif key == "allow_frame_mismatch":
+        ok, want = isinstance(value, bool), "a JSON boolean (true or false, without quotes)"
+    elif key == "run_id":
+        ok, want = isinstance(value, str) and is_safe_name(value), \
+            "a string of letters, digits, '.', '_' or '-'"
+    else:  # pragma: no cover - keys are checked before
+        ok, want = False, "a known key"
+    if not ok:
+        raise OverlayError(f"config key {key!r} must be {want}, got {json.dumps(value)}")
+
+
 def load_config(path):
-    """Read a JSON config. Relative paths are resolved against the config folder."""
+    """Read and strictly validate a JSON config.
+
+    Unknown keys and values of the wrong JSON type are errors. Relative paths
+    are resolved against the config file's folder.
+    """
     path = Path(path)
-    with open(path, encoding="utf-8") as fh:
+    with path.open(encoding="utf-8") as fh:
         cfg = json.load(fh)
     if not isinstance(cfg, dict):
         raise OverlayError(f"config {path} must be a JSON object")
     unknown = sorted(set(cfg) - set(CONFIG_KEYS))
     if unknown:
         raise OverlayError(f"config {path}: unknown keys {unknown}; allowed: {list(CONFIG_KEYS)}")
+    for key, value in cfg.items():
+        _check_config_value(key, value)
     for key in CONFIG_PATH_KEYS:
-        if key in cfg and cfg[key] is not None:
+        if key in cfg:
             p = Path(cfg[key]).expanduser()
-            cfg[key] = str(p if p.is_absolute() else (path.parent / p).resolve())
+            cfg[key] = p if p.is_absolute() else (path.parent / p).resolve()
     return cfg
 
 
@@ -268,6 +301,8 @@ def merge_settings(args, cfg=None):
         raise OverlayError("missing required setting(s): "
                            + ", ".join("--" + k for k in missing)
                            + " (give them on the command line or in --config)")
+    for key in CONFIG_PATH_KEYS:
+        out[key] = Path(out[key])
     if out["draw"] not in DRAW_MODES:
         raise OverlayError(f"draw must be one of {DRAW_MODES}, got {out['draw']!r}")
     if int(out["scale"]) < 1:
@@ -743,7 +778,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser(
         description="Draw SB-50 hand landmarks on the matching video frames (SB-61)")
     ap.add_argument("--config", help="JSON file with any of: " + ", ".join(CONFIG_KEYS)
-                    + " (command-line values take precedence)")
+                    + " (strict types; command-line values take precedence)")
     ap.add_argument("--video", help="source video file")
     ap.add_argument("--landmarks", help="SB-50 .npz file for the same video")
     ap.add_argument("--out", help="output root; each run writes to <out>/<video stem>/<run id>/")

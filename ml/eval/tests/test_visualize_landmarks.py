@@ -358,24 +358,6 @@ def test_layout_groups_unchanged_by_sb61():
     assert [g[0] for g in GROUPS] == ["pose", "face", "left_hand", "right_hand"]
 
 
-def test_config_merging(tmp_path):
-    cfg_path = tmp_path / "cfg" / "overlay.json"
-    cfg_path.parent.mkdir()
-    cfg_path.write_text(json.dumps({"video": "v.mp4", "landmarks": "/abs/v.npz", "out": "out",
-                                    "scale": 3, "frames": [1, 2]}))
-    cfg = vl.load_config(cfg_path)
-    assert cfg["video"] == str((cfg_path.parent / "v.mp4").resolve())
-    assert cfg["landmarks"] == "/abs/v.npz"
-    s = vl.merge_settings(vl.parse_args(["--scale", "5"]), cfg)
-    assert s["scale"] == 5 and s["frames"] == [1, 2] and s["draw"] == "both"
-    assert s["allow_frame_mismatch"] is False
-    cfg_path.write_text(json.dumps({"vidoe": "typo.mp4"}))
-    with pytest.raises(vl.OverlayError, match="unknown keys"):
-        vl.load_config(cfg_path)
-    with pytest.raises(vl.OverlayError, match="--video"):
-        vl.merge_settings(vl.parse_args(["--out", "x"]), None)
-
-
 # --- review item 1: final output destinations ---------------------------------
 
 @pytest.mark.parametrize("name", ["..", ".", "a..b", "-x", "a b", "a/b", "a\\b", "", "ä"])
@@ -547,3 +529,73 @@ def test_run_record_lists_every_artifact(clip, tmp_path):
     on_disk = [p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()]
     assert sorted(listed) == sorted(on_disk)
     assert Path(rec["run_dir"]) == d and rec["run_id"] == RUN
+
+
+# --- review item 3: strict, portable configuration -----------------------------
+
+def write_config(tmp_path, data):
+    path = tmp_path / "cfg" / "overlay.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_config_paths_resolved_with_pathlib(tmp_path):
+    absolute = (tmp_path / "abs" / "v.npz").resolve()
+    cfg_path = write_config(tmp_path, {"video": "v.mp4", "landmarks": str(absolute),
+                                       "out": "out", "scale": 3, "frames": [1, 2]})
+    cfg = vl.load_config(cfg_path)
+    assert Path(cfg["video"]) == (cfg_path.parent / "v.mp4").resolve()
+    assert Path(cfg["landmarks"]) == absolute
+    assert Path(cfg["out"]) == (cfg_path.parent / "out").resolve()
+    s = vl.merge_settings(vl.parse_args(["--scale", "5"]), cfg)
+    assert s["scale"] == 5 and s["frames"] == [1, 2] and s["draw"] == "both"
+    assert s["allow_frame_mismatch"] is False
+    assert Path(s["landmarks"]) == absolute
+
+
+def test_unknown_config_key_and_missing_paths_rejected(tmp_path):
+    with pytest.raises(vl.OverlayError, match="unknown keys"):
+        vl.load_config(write_config(tmp_path, {"vidoe": "typo.mp4"}))
+    with pytest.raises(vl.OverlayError, match="--video"):
+        vl.merge_settings(vl.parse_args(["--out", str(tmp_path)]), None)
+
+
+@pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], "no"])
+def test_allow_frame_mismatch_must_be_a_json_boolean(tmp_path, value):
+    with pytest.raises(vl.OverlayError, match="allow_frame_mismatch.*JSON boolean"):
+        vl.load_config(write_config(tmp_path, {"allow_frame_mismatch": value}))
+
+
+def test_boolean_false_keeps_override_off_and_true_turns_it_on(tmp_path):
+    base = {"video": "v.mp4", "landmarks": "v.npz", "out": "out"}
+    cfg = vl.load_config(write_config(tmp_path, dict(base, allow_frame_mismatch=False)))
+    assert vl.merge_settings(vl.parse_args([]), cfg)["allow_frame_mismatch"] is False
+    cfg = vl.load_config(write_config(tmp_path, dict(base, allow_frame_mismatch=True)))
+    assert vl.merge_settings(vl.parse_args([]), cfg)["allow_frame_mismatch"] is True
+
+
+def test_config_false_still_fails_on_mismatch(tmp_path, cv2, capsys):
+    video, npz = mismatch_clip(tmp_path, cv2, frames=N_FRAMES, rows=N_FRAMES - 1)
+    cfg = write_config(tmp_path, {"video": str(video), "landmarks": str(npz),
+                                  "out": str(tmp_path / "out"), "allow_frame_mismatch": False})
+    assert run_cli("--config", cfg) == 1
+    assert "frame count mismatch" in capsys.readouterr().err
+    cfg = write_config(tmp_path, {"video": str(video), "landmarks": str(npz),
+                                  "out": str(tmp_path / "out"), "allow_frame_mismatch": True})
+    assert run_cli("--config", cfg) == 0
+
+
+@pytest.mark.parametrize("key,value", [
+    ("scale", "4"), ("scale", 0), ("scale", -2), ("scale", 2.5), ("scale", True),
+    ("grid_cols", "4"), ("grid_cols", 0),
+    ("frames", 8), ("frames", "8 10"), ("frames", [8, "10"]), ("frames", [-1]),
+    ("frames", [1.5]), ("frames", [True]), ("frames", []),
+    ("verify_frames", "10"), ("verify_frames", [10, -18]), ("verify_frames", None),
+    ("draw", "points"), ("draw", ["both"]), ("draw", None),
+    ("video", 5), ("video", ""), ("landmarks", ["a.npz"]), ("out", None),
+    ("run_id", "../x"), ("run_id", 7),
+])
+def test_each_config_key_rejects_a_wrong_type(tmp_path, key, value):
+    with pytest.raises(vl.OverlayError, match=f"config key '{key}'"):
+        vl.load_config(write_config(tmp_path, {key: value}))
