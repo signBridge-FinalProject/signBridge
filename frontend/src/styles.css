@@ -103,6 +103,13 @@ kbd { padding: .02em .28em; border: 1px solid var(--line); border-bottom-width: 
 .log-section { margin-top: 1rem; }
 .log { margin: 0; padding-left: 1.3rem; }
 .log li { margin-top: .4rem; }
+.speak-section { margin-top: 1.6rem; padding: 1.1rem; border: 2px solid var(--line); border-radius: 1.2rem; background: white; }
+.speak-section .step-heading { margin-top: 0; }
+.field-label { display: block; margin-top: 1rem; font-weight: 650; }
+.field { display: block; width: 100%; margin-top: .4rem; padding: .7rem .9rem; border: 2px solid var(--ink); border-radius: .8rem; font: inherit; color: var(--ink); background: white; resize: vertical; }
+.review-heading { margin: 1rem 0 .5rem; font-size: 1.1rem; }
+.button:disabled { opacity: .55; cursor: not-allowed; text-decoration: none; }
+.error-text { color: #8a1c1c; font-weight: 650; }
 .footer { justify-content: space-between; flex-wrap: wrap; gap: .3rem 1rem; padding-block: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
 .footer span { font-weight: 650; }
 
