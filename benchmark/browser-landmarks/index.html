@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SB-57 browser landmark benchmark</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.45; }
+      body { max-width: 62rem; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
+      h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+      h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
+      fieldset { border: 1px solid #8886; border-radius: .5rem; margin: 1rem 0; padding: .75rem 1rem; }
+      legend { font-weight: 600; padding: 0 .4rem; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .75rem 1rem; }
+      label { display: grid; gap: .2rem; font-size: .9rem; }
+      input, select, textarea, button { font: inherit; padding: .4rem .5rem; }
+      button { cursor: pointer; }
+      button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }
+      .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+      video { width: 16rem; max-width: 100%; border-radius: .4rem; background: #000; transform: scaleX(-1); }
+      #status { min-height: 1.5rem; font-weight: 600; }
+      #error { color: #b3261e; font-weight: 600; }
+      table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+      th, td { border: 1px solid #8886; padding: .3rem .45rem; text-align: right; }
+      th:first-child, td:first-child { text-align: left; }
+      pre { background: #8881; padding: .6rem; overflow: auto; max-height: 18rem; font-size: .8rem; }
+      .note { font-size: .85rem; opacity: .85; }
+      .met { color: #1e7a34; font-weight: 600; } .unmet { color: #b3261e; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>SB-57 browser landmark benchmark</h1>
+    <p class="note">
+      Measures how many camera frames per second MediaPipe Holistic landmark processing completes in this browser.
+      Camera frames are processed on this device only. They are not drawn, saved or sent anywhere, and only counts and timings are kept.
+    </p>
+
+    <fieldset>
+      <legend>1. Test setup (fill in what the browser cannot detect)</legend>
+      <div class="grid">
+        <label>Laptop model *<input id="laptop" autocomplete="off" placeholder="e.g. MacBook Air 13-inch" /></label>
+        <label>Chip / CPU *<input id="chip" autocomplete="off" placeholder="e.g. Apple M4" /></label>
+        <label>RAM (GB)<input id="ram" autocomplete="off" inputmode="numeric" placeholder="e.g. 16" /></label>
+        <label>Operating system and version *<input id="os" autocomplete="off" placeholder="e.g. macOS 26.1" /></label>
+        <label>Lighting *
+          <select id="lighting">
+            <option value="">Choose…</option>
+            <option>Bright, even room light</option>
+            <option>Normal indoor light</option>
+            <option>Dim room</option>
+            <option>Backlit (window behind the user)</option>
+          </select>
+        </label>
+        <label>Power *
+          <select id="power">
+            <option value="">Choose…</option>
+            <option>Plugged in</option>
+            <option>On battery</option>
+          </select>
+        </label>
+        <label>Delegate
+          <select id="delegate"><option value="GPU">GPU (WebGL)</option><option value="CPU">CPU (WASM)</option></select>
+        </label>
+        <label>Measurement duration
+          <select id="duration"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">120 s</option></select>
+        </label>
+      </div>
+      <label>Notes (optional: other apps open, external webcam, etc.)<textarea id="notes" rows="2"></textarea></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>2. Run</legend>
+      <p class="note">
+        Keep this tab visible and in front for the whole run, stay in view of the camera and sign or move your hands as you would in the app.
+        The first 30 processed frames are a warm-up and are not counted.
+      </p>
+      <div class="actions">
+        <button id="run" type="button">Allow camera and start benchmark</button>
+        <button id="stop" type="button" disabled>Stop</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p id="error" role="alert"></p>
+      <video id="video" playsinline muted aria-label="Camera preview"></video>
+    </fieldset>
+
+    <section aria-labelledby="results-heading">
+      <h2 id="results-heading">3. Results</h2>
+      <div id="results"><p class="note">No run yet. Run the benchmark three times and report the median.</p></div>
+      <div class="actions">
+        <button id="copy-json" type="button" disabled>Copy results (JSON)</button>
+        <button id="download-json" type="button" disabled>Download results (JSON)</button>
+        <button id="copy-md" type="button" disabled>Copy table (Markdown)</button>
+      </div>
+      <details><summary>Detected environment and configuration</summary><pre id="env"></pre></details>
+    </section>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
