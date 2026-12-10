@@ -14,5 +14,6 @@ Index of the dataset documents for SignBridge-TR. Dataset files (videos, label f
 | [SB-63](https://el-dili.atlassian.net/browse/SB-63) | [SB-63_AUTSL_Metadata_Import_Reconciliation.md](SB-63_AUTSL_Metadata_Import_Reconciliation.md) | Real AUTSL metadata import, count reconciliation and repeat-import results |
 | [SB-61](https://el-dili.atlassian.net/browse/SB-61) | [SB-61_Landmark_Overlay.md](SB-61_Landmark_Overlay.md) | Hand landmark overlay for one video and its SB-50 `.npz`, frame-alignment check, rerun commands and limitations |
 | [SB-66](https://el-dili.atlassian.net/browse/SB-66) | [SB-66_Missing_Hand_Demo.md](SB-66_Missing_Hand_Demo.md) | Missing-hand states and events, no-stale and resume checks, synthetic fixture, expected-vs-observed demo and teammate reproduction checklist |
+| [SB-65](https://el-dili.atlassian.net/browse/SB-65) | [SB-65_Filtering_Demo.md](SB-65_Filtering_Demo.md) | Repeatable before-and-after walkthrough of the SB-49 filtering run from the committed aggregates |
 
-Order of the AUTSL records: access (SB-16) → verification (SB-46) → exploration summary (SB-12/SB-52) → coverage (SB-48) → metadata import tool (SB-51) → MVP and pilot proposal (SB-60) → real metadata import and reconciliation (SB-63).
+Order of the AUTSL records: access (SB-16) → verification (SB-46) → exploration summary (SB-12/SB-52) → coverage (SB-48) → metadata import tool (SB-51) → MVP and pilot proposal (SB-60) → real metadata import and reconciliation (SB-63) → filtering demo (SB-65).
