@@ -3,19 +3,19 @@
 - **Jira:** [SB-58](https://el-dili.atlassian.net/browse/SB-58)
 - **Verifies:** [SB-59](https://el-dili.atlassian.net/browse/SB-59) — the typed, user-confirmed Turkish speech on `/iki-yonlu` ([implementation record](SB-59_Turkish_Speech_Prototype.md)). Implementer: Yasmin Malgir.
 - **Verifier:** Barış Hansu, who did not write or review the SB-59 code.
-- **Status:** Protocol run on 10 Dec 2026 on one device. Sections 3 and 4 hold what was observed in that run. No defect in the SB-59 behaviour was confirmed; two unexplained observations are open (section 6). Independent review, merge and the Confluence record (AC-6, AC-7) are still open.
+- **Status:** Protocol run on 10 Dec 2026 on one device. V6 was partially verified and two observations remain open (section 6). Independent approval, applicable checks and merge are pending (AC-6). The verification evidence and limitations are recorded in [Confluence](https://el-dili.atlassian.net/wiki/spaces/SIGNBRIDGE/pages/43548673) and linked from [Jira](https://el-dili.atlassian.net/browse/SB-58?focusedCommentId=10139) (AC-7).
 
 ## 1. Scope and independence
 
 The verification covers only what SB-59 claims: nothing is spoken before explicit confirmation, the edited sentence is the one spoken, and the unavailable-Turkish-voice case shows a Turkish message without starting any voice. It does not verify sign recognition, translation or other browsers than the one recorded in section 3.
 
-The SB-59 record already holds the implementer's own listening check (SB-59 section 8). That check is not reused as evidence here. Every case below is performed again by the verifier on a clean checkout of `main`, and the observed result is written next to the expected result. An automated mock test cannot show audible speech, so the "spoken" cases are checked by listening.
+The SB-59 record holds the implementer's own listening check (SB-59 section 8). The evidence below comes from a separate run on the commit recorded in section 3. The observed results are written next to the expected results. Audible playback was checked by listening where recorded in the table.
 
 ## 2. Setup
 
 1. Clean checkout of the commit under test: `git switch --detach <commit>`; `git status` must show no local changes. Record the commit in section 3.
 2. Create `frontend/.env.local` with a demo account as described in the [frontend README](../../frontend/README.md). The file is ignored by Git and its content is not recorded here.
-3. From `frontend/`: `npm ci`, `npm test` (the 18 SB-59 speech tests must pass), then `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
+3. Use Node.js 22.12 or newer, as specified in the [frontend README](../../frontend/README.md). From `frontend/`, run `npm ci`, then `npm test`, and start the app with `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`. Record any deviation from this setup in section 3.
 4. Open `http://127.0.0.1:5173/`, sign in, choose the two-way mode and open `/iki-yonlu`.
 5. In the browser developer console on that page, paste the observation probe below **before** the first case. It only records what the page asks the browser to speak (text, selected voice, events); it does not change behaviour. Reloading the page removes it, so paste it again after a reload.
 
@@ -59,9 +59,11 @@ Test sentences (they contain ç, ğ, ı, ö, ş and ü, so mispronounced letters
 | Output device | Built-in speakers of the MacBook Air |
 | Node.js | v20.20.2. The frontend README asks for 22.12 or newer; `npm ci` and `npm run dev` ran with an engine warning. `npm test` was not run on this machine. |
 
+Review check on 11 Dec 2026: all 18 speech unit tests passed with Node.js 24.14.0 via `npm test` on the review checkout (`87e7b28`, which has the same application code as `02d51c9`). The manual device results above are from the 10 Dec run.
+
 ## 4. Cases, expected and observed (AC-2, AC-3, AC-4)
 
-The application behaved as expected in V1 to V9. Two observations could not be explained and are open (O-1 and O-2, section 6). The listening results are the verifier's. Where a listening result was not asked for, the table says so.
+V1–V5 and V7–V9 met the application checks listed below, with V9 confirmed on repeat. V6 was partially verified. Speech was heard stopping after both actions, but the full 10-second observation window after "Durdur" was not recorded and only one of four "Düzenle" attempts confirmed an audible stop. O-1 and O-2 remain open (section 6).
 
 | # | Steps | Expected | Observed |
 | --- | --- | --- | --- |
@@ -101,13 +103,13 @@ Observations that are not confirmed defects and are still open:
 
 | # | Observation | What is known | Next step |
 | --- | --- | --- | --- |
-| O-1 | Three confirmations during the V6 "Düzenle" attempts produced no audible speech: once with `start` and `error:interrupted` after 1 s, twice with `end` and no `start`. | The probe shows `speak()` was called with the right text and voice. It did not happen in the three uninterrupted runs or in the fourth "Düzenle" attempt. The application code does not call `cancel()` before `speak()` when no speech is active, so a browser or macOS speech engine problem is suspected. This is not verified. It was not recorded what the page showed in these runs, so it is unknown whether it showed "Seslendirme tamamlandı." for a speech nobody heard. | Repeat on another machine and browser. Open an issue if it reproduces. |
+| O-1 | In V6, the verifier heard nothing in "Düzenle" attempts 1 and 3. Attempt 2 had no listening result. Attempts 2 and 3 logged `end` without `start`. | The probe logged the expected text and voice. The page status was not recorded for these attempts. An `end` event without `start` can put an active request in the completed state, so the page may have shown "Seslendirme tamamlandı." The cause and the actual page status remain unknown. | Repeat V6 with the full 10-second observation window after each action. For each attempt, record whether speech was heard before the action, the event order, the visible page status and any restart. Record silent confirmations separately from attempts that verified a stop. If reproduced, file a defect linked to SB-59 and record the retest after a fix. |
 | O-2 | The verifier heard an English-sounding voice during V5 and a sound during the first V9 run. | The page made no speech call that matches: 1 call in V5, 0 calls and `speaking` false in V9. A repeat of V9 with no chat message sent during the window was silent. The source was not identified. | Repeat V9 once more and note any sound with its time. |
 
 ## 7. Limits of this verification
 
 The result applies to one device: MacBook Air (M4), macOS 26.6.2, Chrome 158, voice `Yelda`. A single listening pass cannot show that no long-text cut-off ever happens; the 40-word paragraph was heard once.
 
-The listening results are the verifier's. The assistant performed the browser steps and read the probe. For exact timing, several steps were done by script instead of by mouse: the field values in V8 and V9, the clicks on "Durdur" in V6, on "Düzenle" in V6 and V7 and on the navigation link in V7, and the voice override in V9. The other steps used real clicks and typing.
+The listening results are the verifier's. The assistant performed the browser steps and read the probe. The recorded scripted steps include setting field values in V8 and V9, clicking "Durdur" and "Düzenle" in V6, clicking the navigation link in V7 and overriding the voice list in V9.
 
-V9 used the test setup of section 5. It was not a device without a Turkish voice. Stops were observed for 6 s after "Durdur" and for 10 s in the other cases, while the protocol asks for 10 s each time. `npm test` was not run and the Node version was below the README's. Observations O-1 and O-2 are open.
+V9 used the test setup in section 5. The recorded restart observation lasted 6 s after "Durdur" and 10 s after the audible "Düzenle" stop. The manual run used Node.js 20.20.2 and skipped `npm test`. Observations O-1 and O-2 remain open.
