@@ -1,0 +1,4 @@
+# SB-64 three-class baseline (ml/train/train_baseline.py).
+# numpy matches ml/eval/requirements.txt; MediaPipe/OpenCV are not needed here.
+numpy==2.4.6
+scikit-learn==1.9.1
