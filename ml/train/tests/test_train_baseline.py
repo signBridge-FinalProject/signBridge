@@ -150,3 +150,13 @@ def test_train_val_overlap_rejected(dataset, tmp_path):
     with pytest.raises(SystemExit, match="both"):
         tb.main(["train", "--train-dir", str(dataset / "train"), "--val-dir", str(dataset / "val"),
                  "--out", str(tmp_path / "o")])
+
+
+def test_metrics_command_has_no_private_paths(dataset, tmp_path):
+    out = tmp_path / "out3"
+    assert tb.main(["train", "--train-dir", str(dataset / "train"), f"--val-dir={dataset / 'val'}",
+                    "--out", str(out)]) == 0
+    text = (out / "metrics.json").read_text(encoding="utf-8")
+    command = json.loads(text)["command"]
+    assert str(tmp_path) not in text and str(tmp_path).replace("\\", "\\\\") not in text
+    assert "--train-dir <path>" in command and "--val-dir=<path>" in command and "--out <path>" in command

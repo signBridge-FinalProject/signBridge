@@ -261,6 +261,27 @@ def inside_repo_unignored(path):
     return res.returncode != 0
 
 
+PATH_FLAGS = ("--train-dir", "--val-dir", "--out", "--train-manifest", "--model", "--npz")
+
+
+def redacted_command(argv):
+    """Command line for metrics.json: script name and flags kept, path values replaced by <path>."""
+    out = [Path(argv[0]).name] if argv else []
+    redact_next = False
+    for arg in argv[1:]:
+        if redact_next:
+            out.append("<path>")
+            redact_next = False
+        elif arg in PATH_FLAGS:
+            out.append(arg)
+            redact_next = True
+        elif arg.split("=", 1)[0] in PATH_FLAGS and "=" in arg:
+            out.append(arg.split("=", 1)[0] + "=<path>")
+        else:
+            out.append(arg)
+    return " ".join(out)
+
+
 def versions():
     import sklearn
     return {"python": platform.python_version(), "numpy": np.__version__,
@@ -335,7 +356,7 @@ def cmd_train(a):
         "majority_class_val_accuracy": round(counts["val"][str(majority)] / len(val), 4),
         "validation": metrics, "model": model_doc["model"], "params": MODEL_PARAMS,
         "feature_config": feature_config, "versions": model_doc["versions"],
-        "command": " ".join(sys.argv),
+        "command": redacted_command(a.argv),
         "train_ids_sha256": hashlib.sha256("\n".join(model_doc["train_sample_ids"]).encode()).hexdigest(),
     }
     (out / "metrics.json").write_text(json.dumps(metrics_doc, indent=2), encoding="utf-8")
@@ -411,6 +432,7 @@ def build_parser():
 
 def main(argv=None):
     a = build_parser().parse_args(argv)
+    a.argv = [sys.argv[0]] + list(sys.argv[1:] if argv is None else argv)  # recorded redacted only
     return a.func(a)
 
 

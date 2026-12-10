@@ -3,7 +3,7 @@
 - **Jira:** [SB-64](https://el-dili.atlassian.net/browse/SB-64) (3 SP, SoW D15)
 - **Owner:** KUTAY (Jira assignee)
 - **Depends on:** [SB-62](https://el-dili.atlassian.net/browse/SB-62) (real AUTSL landmarks for the three pilot signs, PR #58), [SB-50](SB-50_Landmark_Pipeline.md) (`.npz` format), [SB-49](SB-49_Quality_Filter_and_Subset.md) (training subset manifest), [SB-60](SB-60_MVP_Vocabulary_and_Pilot_Proposal.md) (pilot classes)
-- **Status:** Training and prediction script, tests and this record prepared on 9 December 2026. The script was tested on fabricated data only. The run on the SB-62 landmark outputs has to happen in the authorised environment; section 6 is filled in from that run. No accuracy is claimed before then.
+- **Status:** Script, tests and this record prepared on 9 December 2026. Both experiments were run on 9 December 2026 by Ceren Bilgenoğlu in the authorised environment (commit `9f5476a`, Windows, Python 3.11.9, NumPy 2.4.6, scikit-learn 1.9.1); results in section 6.
 
 ## 1. Scope
 
@@ -89,7 +89,7 @@ The script reads the split, class and sample ID from each `.npz` metadata record
 |---|---|
 | Landmarks used | Pose landmarks 11–16 (shoulders, elbows, wrists) and both hands (21 landmarks each), x and y only. Face and the other pose landmarks are not used. Layout: SB-50 `legacy_holistic_543` |
 | Normalisation | Per clip: subtract the median mid-shoulder point and divide by the median shoulder width, over frames where pose was detected |
-| Missing detections | MEDIAPIPE_EVAL.md section 6: hand gaps up to 5 frames between two detections are linearly interpolated; longer gaps and gaps at the start or end stay zero. Per-frame left/right hand presence flags are features. A frame without pose has zero arm values |
+| Missing detections | MEDIAPIPE_EVAL.md section 6: hand gaps up to 5 frames between two detections are linearly interpolated; longer gaps and gaps at the start or end stay zero. Per-frame left/right hand presence flags are features. A frame without pose has zero arm values. Zero-filling happens before resampling, so linear resampling can give fractional presence values and non-zero coordinates at the edges of a missing-hand gap |
 | Length | Each clip is resampled to 16 time steps by linear interpolation over the frame index |
 | Feature vector | 16 × (12 arm + 42 left hand + 42 right hand + 2 presence) = 1,568 values |
 | Learned preprocessing | `StandardScaler` (mean and standard deviation per feature) |
@@ -100,27 +100,58 @@ The rules are fixed in code and written to `model.json` and `metrics.json`, toge
 
 Why this model: with 120–365 training clips and three classes, a linear model on a fixed-length summary is a transparent first baseline. It sets a reference point for later sequence models; it is not expected to be the best choice.
 
-## 6. Results (AC-2, AC-3)
+## 6. Results (AC-2, AC-3, AC-4)
 
-To be filled in from `metrics.json`, `per-class.csv` and `confusion.csv` after the run in the authorised environment. Results are recorded even if accuracy is low.
+Both experiments were run by Ceren Bilgenoğlu in the authorised environment on 9 December 2026. Source: her comment on [PR #62](https://github.com/signBridge-FinalProject/signBridge/pull/62). Only the aggregate results below are recorded; outputs with sample IDs stay outside the repository (section 7).
 
 | | Experiment A (SB-49 subset) | Experiment B (all training clips) |
 |---|---|---|
-| Training clips per class (52 / 83 / 211) | | |
-| Frame-count mismatch clips in training | | |
-| Validation clips per class (52 / 83 / 211) | 18 / 20 / 20 expected | 18 / 20 / 20 expected |
-| Validation accuracy | | |
-| Majority-class reference | | |
+| Command | Section 3 command with `--train-manifest` | Section 3 command without `--train-manifest` |
+| Tested commit | `9f5476a` | `9f5476a` |
+| Environment | Windows, Python 3.11.9, NumPy 2.4.6, scikit-learn 1.9.1 | Same |
+| Validation clips | The same 58 original validation clips | The same 58 original validation clips |
+| Test split | Not used | Not used |
 
-Per class (validation), for each experiment: samples, correct, incorrect. Confusion matrix: rows are the true class, columns the predicted class, order 52, 83, 211.
+| | Experiment A (SB-49 subset) | Experiment B (all training clips) |
+|---|---:|---:|
+| Training clips per class (52 / 83 / 211) | 40 / 40 / 40 | 112 / 126 / 127 |
+| Frame-count mismatch clips in training | 0 | 1 (kept) |
+| Validation clips per class (52 / 83 / 211) | 18 / 20 / 20 | 18 / 20 / 20 |
+| Correct / total | 57 / 58 | 58 / 58 |
+| Validation accuracy | 98.28% | 100% |
+| Majority-class reference | 31.03% | 34.48% |
 
-Prediction example (AC-4): expected class, predicted class, probabilities, and confirmation that the clip was excluded from training.
+**Per class (validation).** Experiment A: 52 18/18 correct, 83 20/20, 211 19/20 (1 predicted as 52). Experiment B: 52 18/18, 83 20/20, 211 20/20.
+
+**Confusion matrices** (rows true class, columns predicted class, order 52, 83, 211):
+
+Experiment A (SB-49 subset):
+
+| true \ predicted | 52 | 83 | 211 |
+|---|---:|---:|---:|
+| 52 | 18 | 0 | 0 |
+| 83 | 0 | 20 | 0 |
+| 211 | 1 | 0 | 19 |
+
+Experiment B (all training clips):
+
+| true \ predicted | 52 | 83 | 211 |
+|---|---:|---:|---:|
+| 52 | 18 | 0 | 0 |
+| 83 | 0 | 20 | 0 |
+| 211 | 0 | 0 | 20 |
+
+**Prediction example (AC-4).** Subset model (Experiment A), one validation clip excluded from training: expected class 211, predicted class 211, probabilities 52 = 0.000, 83 = 0.000, 211 = 1.000.
+
+The frame-mismatch clip was not in the SB-49 subset and was kept in Experiment B.
+
+**Reading the results.** These are validation results on 58 clips from 6 signers and three classes; one clip is about 1.7 percentage points. 100% in Experiment B means every validation clip was classified correctly, not that the model recognises these signs in general. The test split is untouched and no hyperparameter was tuned on validation data.
 
 ## 7. Outputs and data handling
 
 | File | Content | Commit or attach? |
 |---|---|---|
-| `metrics.json` | Counts, confusion matrix, accuracy, parameters, versions, SHA-256 of the sorted training ID list | Yes, aggregate only |
+| `metrics.json` | Counts, confusion matrix, accuracy, parameters, versions, SHA-256 of the sorted training ID list. The command is stored with paths replaced by `<path>`. | Yes, aggregate only |
 | `per-class.csv`, `confusion.csv` | Aggregates | Yes |
 | `predictions.csv` | One row per validation clip with sample ID | **No** |
 | `model.json` | Weights, scaler and the training sample IDs | **No** – lists sample IDs and is derived from restricted data |
@@ -141,9 +172,9 @@ Landmark files, labels, manifests, `predictions.csv` and `model.json` stay outsi
 | Criterion | Status | Evidence |
 |---|---|---|
 | AC-1 commands and recorded choices | Prepared | Sections 3 and 5; `model.json` / `metrics.json` store the choices |
-| AC-2 training-only fitting, original validation split, counts per class | Prepared | Section 4–5; counts written by the run |
-| AC-3 per-class results, confusion matrix, accuracy | Pending run | Section 6 |
-| AC-4 prediction on an excluded clip | Pending run | `predict` command, section 3 |
+| AC-2 training-only fitting, original validation split, counts per class | Done, for review | Section 6 |
+| AC-3 per-class results, confusion matrix, accuracy | Done, for review | Section 6 |
+| AC-4 prediction on an excluded clip | Done, for review | Section 6 |
 | AC-5 branch `SB-64`, commits, PR | Pending | GitHub |
 | AC-6 approval, checks, merge | Pending | GitHub |
 | AC-7 Confluence and Jira links | Pending | Confluence / Jira |
