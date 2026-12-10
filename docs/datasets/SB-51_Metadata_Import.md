@@ -2,13 +2,17 @@
 
 **Jira:** [SB-51](https://el-dili.atlassian.net/browse/SB-51)
 **Recorded:** 27 November 2026, Türkiye time
-**Status:** Import script, example queries, tests and this record prepared and validated locally on fabricated files. The real AUTSL import and the comparison with the SB-46 counts move to a follow-up issue in the next sprint. Team review, checks and merge pending.
+**Status:** Import script, example queries, tests and this record prepared and validated locally on fabricated files. The real AUTSL import and reconciliation against the SB-46 counts were completed in SB-63. Team review, checks and merge pending.
+
+Follow-up: the real AUTSL metadata import and reconciliation were completed under [SB-63](https://el-dili.atlassian.net/browse/SB-63); see the [SB-63 reconciliation record](SB-63_AUTSL_Metadata_Import_Reconciliation.md).
+
+
 
 ## 1. Purpose and scope
 
 SB-51 loads dataset class metadata, sample labels and split/signer information into the SB-47 SQLite schema, following the seven rules of the [SB-51 import boundary](../../backend/db/README.md#sb-51-import-boundary) in the SB-47 README.
 
-**Scope change.** The official AUTSL download links returned HTTP 404 as of 27 November 2026, and the author of this change has no local copy of the data. With the team lead's approval, the real AUTSL import and its reconciliation against the SB-46 counts move to **a follow-up issue in the next sprint**. This issue delivers the import script, the tests, the example queries and a validation on fabricated files in the SB-46 format. No dataset was downloaded or fetched for this work.
+**Scope change.** The official AUTSL download links returned HTTP 404 as of 27 November 2026, and the author of this change has no local copy of the data. With the team lead's approval, the real AUTSL import and its reconciliation against the SB-46 counts were deferred to a follow-up issue and completed under [SB-63](https://el-dili.atlassian.net/browse/SB-63). This issue delivers the import script, the tests, the example queries and a validation on fabricated files in the SB-46 format. No dataset was downloaded or fetched for this work.
 
 Delivered:
 
