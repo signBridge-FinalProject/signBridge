@@ -62,11 +62,17 @@ def split_figures(summary, classes):
     return out
 
 
-def check(figures, run):
-    """Consistency checks between the three files. Returns a list of problems."""
+def check(figures, run, classes=None):
+    """Consistency checks between the three files. Returns a list of problems.
+
+    With ``classes`` (the class-summary.csv rows) the per-class rows are also checked
+    against run.json: every chosen class exactly once per split, and the per-class limit.
+    """
     problems = []
     limit = run["parameters"]["samples_per_class"]
     n_classes = len(run["chosen_class_ids"])
+    if classes is not None:
+        problems += check_classes(classes, run)
     for split, f in figures.items():
         if f["passing"] - f["limit_removed"] != f["selected"]:
             problems.append(f"{split}: measured - excluded - not needed != selected")
@@ -79,6 +85,34 @@ def check(figures, run):
                 problems.append(f"{split}: listed as kept whole but not all measured clips were selected")
         elif f["selected"] > limit * n_classes:
             problems.append(f"{split}: more than {limit} per class selected")
+    return problems
+
+
+def check_classes(classes, run):
+    """Per-class checks: class IDs match run.json and selection follows the per-class limit."""
+    problems = []
+    p = run["parameters"]
+    limit = p["samples_per_class"]
+    chosen = sorted(int(c) for c in run["chosen_class_ids"])
+    for split in SPLITS:
+        rows = [r for r in classes if r["split"] == split]
+        ids = [as_int(r["class_id"]) for r in rows]
+        missing = sorted(set(chosen) - set(ids))
+        extra = sorted(set(ids) - set(chosen))
+        duplicated = sorted({i for i in ids if ids.count(i) > 1})
+        if missing or extra or duplicated:
+            problems.append(f"{split}: class IDs differ from run.json chosen_class_ids "
+                            f"(missing {missing}, extra {extra}, duplicated {duplicated})")
+        for r in rows:
+            cid, selected = r["class_id"], as_int(r["selected"])
+            available = as_int(r["before"]) - as_int(r["excluded"])
+            if split in p["no_quality_selection"]:
+                if selected != available:
+                    problems.append(f"{split} class {cid}: selected {selected}, expected {available}")
+            elif selected > limit:
+                problems.append(f"{split} class {cid}: selected {selected} exceeds the per-class limit {limit}")
+            elif selected != min(limit, available):
+                problems.append(f"{split} class {cid}: selected {selected}, expected {min(limit, available)}")
     return problems
 
 
@@ -130,7 +164,7 @@ def main(argv=None):
     summary, classes, run = load(a.evidence)
     figures = split_figures(summary, classes)
     print_walkthrough(figures, run, classes, a.class_table)
-    problems = check(figures, run)
+    problems = check(figures, run, classes)
     print()
     if problems:
         for msg in problems:

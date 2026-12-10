@@ -32,9 +32,9 @@ python ml/data/filter_demo.py
 python ml/data/filter_demo.py --class-table   # optional: one row per class and split
 ```
 
-The command ends with `checks: summary.csv, class-summary.csv and run.json agree` and exit code 0. If the files were changed so that they disagree, it prints `CHECK FAILED` and exits with 1.
+The command ends with `checks: summary.csv, class-summary.csv and run.json agree` and exit code 0. If the files were changed so that they disagree, it prints `CHECK FAILED` and exits with 1. The checks also require every class in `run.json` to appear exactly once per split, and each class to stay within the per-class limit where the limit applies.
 
-Tests (standard library only): `cd ml/data` then `python -m unittest test_filter_demo -v` (4 tests).
+Tests (standard library only): `cd ml/data` then `python -m unittest test_filter_demo -v` (6 tests).
 
 ### Walkthrough order
 
@@ -81,7 +81,7 @@ The walkthrough uses only the four committed aggregate files. They contain class
 
 - The numbers describe one run on 20 example classes with default thresholds. Another class set or threshold changes them; the team has not decided on `--min-motion` yet (SB-49 section 7.3).
 - The demo shows counts. It does not show that the selected clips contain correct signs or that MediaPipe can track them (SB-62 covers landmark extraction for three pilot classes).
-- `filter_demo.py` checks that the aggregate files agree with each other. It cannot check them against the private manifest; the SHA-256 in `run.json` is the link to that file.
+- `filter_demo.py` checks that the aggregate files agree with each other and with the run parameters. It cannot check them against the private manifest; the SHA-256 in `run.json` is the link to that file.
 
 ## 7. Acceptance criteria
 

@@ -44,21 +44,45 @@ class FilterDemoTest(unittest.TestCase):
         class_rows = [ln for ln in out.splitlines() if ln.startswith("train ") and "->" in ln]
         self.assertEqual(len(class_rows), 20)
 
-    def test_tampered_evidence_fails(self):
+    def run_with_edited_classes(self, edit):
+        """Copy the evidence, apply ``edit(rows)`` to class-summary.csv and run the demo on the copy."""
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "SB-49"
             shutil.copytree(EVIDENCE, dst)
             path = dst / "class-summary.csv"
             with open(path, newline="", encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
-            rows[0]["selected"] = str(int(rows[0]["selected"]) - 1)
+            edit(rows)
             with open(path, "w", newline="", encoding="utf-8") as f:
                 w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
                 w.writeheader()
                 w.writerows(rows)
-            rc, out = run("--evidence", str(dst))
-            self.assertEqual(rc, 1)
-            self.assertIn("class-summary.csv totals differ", out)
+            return run("--evidence", str(dst))
+
+    def test_tampered_evidence_fails(self):
+        def edit(rows):
+            rows[0]["selected"] = str(int(rows[0]["selected"]) - 1)
+        rc, out = self.run_with_edited_classes(edit)
+        self.assertEqual(rc, 1)
+        self.assertIn("class-summary.csv totals differ", out)
+
+    def test_duplicated_class_id_fails(self):
+        def edit(rows):
+            train = [r for r in rows if r["split"] == "train"]
+            train[1]["class_id"] = train[0]["class_id"]
+        rc, out = self.run_with_edited_classes(edit)
+        self.assertEqual(rc, 1)
+        self.assertIn("train: class IDs differ from run.json chosen_class_ids", out)
+
+    def test_per_class_limit_exceeded_fails(self):
+        def edit(rows):
+            train = [r for r in rows if r["split"] == "train"]
+            train[0]["selected"] = str(int(train[0]["selected"]) + 1)  # 40 -> 41
+            train[1]["selected"] = str(int(train[1]["selected"]) - 1)  # 40 -> 39, totals unchanged
+        rc, out = self.run_with_edited_classes(edit)
+        self.assertEqual(rc, 1)
+        self.assertIn("exceeds the per-class limit 40", out)
+        self.assertIn("selected 39, expected 40", out)
 
 
 if __name__ == "__main__":
