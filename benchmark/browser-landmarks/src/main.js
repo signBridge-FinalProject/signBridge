@@ -1,6 +1,6 @@
 import { FilesetResolver, HolisticLandmarker } from '@mediapipe/tasks-vision'
 import { runBenchmark } from './benchmark.js'
-import { missingSetup, parseBrowser } from './environment.js'
+import { looksLikeModelBundle, missingSetup, parseBrowser } from './environment.js'
 import { medianFps, runsToMarkdown, TARGET_FPS } from './stats.js'
 
 const MODEL_URL = '/models/holistic_landmarker.task'
@@ -80,9 +80,8 @@ async function loadModelBytes() {
   if (state.model) return state.model
   const response = await fetch(MODEL_URL)
   const buffer = await response.arrayBuffer()
-  const head = new Uint8Array(buffer.slice(0, 2))
   // A .task bundle is a ZIP archive. The dev server answers a missing file with the HTML page.
-  if (!response.ok || head[0] !== 0x50 || head[1] !== 0x4b) {
+  if (!response.ok || !looksLikeModelBundle(new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength)))) {
     throw new Error('Model file not found. Run "npm run fetch-model" in benchmark/browser-landmarks and reload this page.')
   }
   const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer))

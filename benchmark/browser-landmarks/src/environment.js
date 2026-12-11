@@ -27,3 +27,16 @@ export function missingSetup(setup) {
   ]
   return required.filter(([key]) => !String(setup[key] ?? '').trim()).map(([, label]) => label)
 }
+
+/**
+ * True if the bytes start like a MediaPipe .task bundle. A bundle is a ZIP archive, but the file
+ * can begin with a few bytes before the ZIP header, so the header "PK\x03\x04" is searched for
+ * in the first 16 bytes. An HTML page (what the dev server sends for a missing file) has none.
+ */
+export function looksLikeModelBundle(bytes) {
+  const limit = Math.min(bytes.length, 16) - 3
+  for (let i = 0; i < limit; i++) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) return true
+  }
+  return false
+}
