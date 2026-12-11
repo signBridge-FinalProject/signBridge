@@ -2,7 +2,7 @@
 
 - **Jira:** [SB-57](https://el-dili.atlassian.net/browse/SB-57)
 - **Related:** SB-15 (MediaPipe feasibility), SB-50 (landmark extraction pipeline), SB-61 (landmark overlay), SoW D10 and criterion 7
-- **Status:** The benchmark tool is built and its logic is tested. **The device measurement has not been recorded yet** (section 7). No FPS figure in this repository comes from this tool until section 7 is filled in.
+- **Status:** The benchmark tool is built and tested. The device measurement was recorded on 11 Dec 2026 (section 7): median **18.56** processing FPS over three 60 s runs on one MacBook Air (Apple M4) with the GPU delegate. The ≥15 FPS target is met on this laptop. Independent approval and merge are pending (AC-6).
 
 ## 1. Scope
 
@@ -61,37 +61,50 @@ Recommended protocol for one device: plugged in, nothing else heavy running, one
 
 ## 6. Verification of the tool
 
-The following was checked without the real model, because the model host is not reachable from the build environment. It shows the measurement logic and the browser loop work. **It says nothing about MediaPipe speed.**
+The first three checks below were made without the real model, because the model host is not reachable from the build environment. They show that the measurement logic and the browser loop work. **They say nothing about MediaPipe speed.** The real-model measurement is section 7.
 
-- `npm test` in `benchmark/browser-landmarks`: 15 tests passed. A fake clock and a fake camera cover: FPS as completed frames over elapsed time; a device that keeps up (no skipped frames); a slow device (frames skipped, target not met); warm-up frames excluded, including a slow warm-up that must not lower the result; strictly increasing timestamps; landmark counts without storing landmark values; abort; an inference error; the median of three runs and the Markdown table; the required-fields check and browser-name parsing.
+- `npm test` in `benchmark/browser-landmarks`: 15 tests passed (16 after the model-header fix below). A fake clock and a fake camera cover: FPS as completed frames over elapsed time; a device that keeps up (no skipped frames); a slow device (frames skipped, target not met); warm-up frames excluded, including a slow warm-up that must not lower the result; strictly increasing timestamps; landmark counts without storing landmark values; abort; an inference error; the median of three runs and the Markdown table; the required-fields check and browser-name parsing.
 - A headless Chrome run with a fake camera and a stub landmarker (fixed 5 ms and 120 ms per frame) through the real `requestVideoFrameCallback` loop: the 5 ms stub processed every camera frame (19.97 FPS of 19.97 camera FPS, 0 skipped); the 120 ms stub gave 8.3 FPS with 35 camera frames skipped. The page also showed the required-fields message and the "model file not found" message, and served the WASM file with the correct MIME type.
 - `npm run build` passed.
+- **Found with the real model (11 Dec 2026).** The first attempt on the real laptop showed "Model file not found" although the file had been downloaded. The real `holistic_landmarker.task` starts with four zero bytes before the ZIP header, and the check looked for `PK` in the first two bytes. The stub-based checks could not show this. The check now searches the ZIP header `PK\x03\x04` in the first 16 bytes (`looksLikeModelBundle`, with a unit test for a prefixed header, a plain header, an HTML page and too-short input). `npm test` then passed 16 tests and `npm run build` passed. That attempt measured nothing.
 
 ## 7. Device results
 
-**Not yet measured.** This section is filled from the downloaded result file after the benchmark has been run on the reference laptop.
+**Measured on 11 Dec 2026**: three runs of 60 s with the GPU delegate on one laptop. The figures below are copied from the JSON report that the page generated. The report is not committed because it contains the camera device identifier.
 
 | Field | Value |
 | --- | --- |
-| Tester and date | _pending_ |
-| Laptop model, chip, RAM | _pending_ |
-| Operating system and version | _pending_ |
-| Browser and version | _pending_ |
-| MediaPipe version and model SHA-256 | _pending_ |
-| Landmark configuration | HolisticLandmarker (see section 3) |
-| Camera (granted resolution and rate) | _pending_ |
-| Lighting and power | _pending_ |
-| Measurement duration and warm-up | _pending_ (warm-up 30 frames) |
+| Tester and date | Barış Hansu, 11 Dec 2026, runs started 19:57, 19:58 and 19:59 UTC (about 22:57 to 23:00 local time). The page was operated by the AI assistant Claude in the tester's Chrome; the tester sat in front of the camera. |
+| Laptop model, chip, RAM | MacBook Air 13-inch (2025), Apple M4 (10 logical cores), 16 GB |
+| Operating system and version | macOS 26.6.2 (25G83) |
+| Browser and version | Google Chrome 158.0.8127.109, GPU renderer `ANGLE (Apple, ANGLE Metal Renderer: Apple M4)` |
+| MediaPipe version and model SHA-256 | `@mediapipe/tasks-vision` 1.3.0; `holistic_landmarker.task`, 13,683,609 bytes, SHA-256 `e2dab61191e2dcd0a15f943d8e3ed1dce13c82dfa597b9dd39f562975a50c3f8` |
+| Landmark configuration | HolisticLandmarker, running mode `VIDEO`, confidences 0.5, no blendshapes, no segmentation masks (section 3) |
+| Camera (granted resolution and rate) | Built-in "MacBook Air Camera", 1280×720 at 30 FPS |
+| Lighting and power | Dim room (only a desk lamp on), plugged in |
+| Measurement duration and warm-up | 60 s per run, 30 warm-up frames not counted, GPU (WebGL) delegate in all three runs, tab visible in all three runs |
 
 | Run | Delegate | Frames processed | Duration (s) | Processing FPS | Camera FPS | Median ms/frame | p95 ms/frame | ≥15 FPS |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| _pending_ | | | | | | | | |
+| 1 | GPU | 1109 | 60.037 | 18.47 | 29.98 | 52.7 | 70.0 | met |
+| 2 | GPU | 1123 | 60.031 | 18.71 | 30.00 | 52.2 | 69.7 | met |
+| 3 | GPU | 1114 | 60.020 | 18.56 | 30.01 | 51.6 | 70.5 | met |
 
-**Result against the SoW target (≥15 FPS):** _pending_
+**Median processing FPS over the three runs: 18.56.**
+
+**Result against the SoW target (≥15 FPS):** met on this laptop (all three runs 18.47 to 18.71 FPS). Processing, not the camera, is the limit: the camera delivered about 30 FPS and 678 to 691 of about 1800 camera frames per run were not processed. The slowest single frame was 73.7 ms.
+
+Notes on the runs:
+
+- Landmarks were returned in most processed frames of every run: pose in all of them, face in 92% to 98%, each hand in 93% to 98% (from `framesWithGroup` in the report). The tester was asked to sit in front of the camera and move his hands; the movement was not otherwise controlled or counted.
+- The CPU (WASM) delegate was not measured.
+- Other applications that were open were not recorded.
 
 ## 8. Known limitations
 
-- One laptop and one browser per result. Nothing here applies to other laptops, browsers or phones.
+- One laptop and one browser per result. Nothing here applies to other laptops, browsers or phones. The result is from a 2025 MacBook Air with an Apple M4 chip on power; it is not claimed to represent a mid-range laptop of the SoW.
+- The three runs were made back to back in one session with one lighting condition (dim room, desk lamp). Other lighting, a different distance to the camera and a different amount of hand movement can change the result, because the work per frame depends on what is detected.
+- The layout decision D-7 is not decided here: the browser task returns 553 landmarks (478-point face) and SB-50 uses `legacy_holistic_543`. The speed figure applies to the browser task.
 - The camera frame rate and the browser's scheduling limit the result. A laptop that processes faster than the camera delivers frames reports the camera rate, not its maximum speed. Camera FPS is shown next to the result for this reason.
 - The benchmark measures landmark processing only. Classification time, drawing, avatar playback and end-to-end latency are not included.
 - The mid-range laptop of the SoW is not defined by model in the repository. The result states exactly which laptop was used and does not claim that it is mid-range.
@@ -102,9 +115,9 @@ The following was checked without the real model, because the model host is not 
 | AC | Status |
 | --- | --- |
 | AC-1 Repeatable browser benchmark, camera permission, local processing, frames not saved | Done: `benchmark/browser-landmarks`, section 4 and section 5 |
-| AC-2 Hardware, browser and MediaPipe versions, landmark configuration, camera resolution, lighting, duration recorded | Tool records them; values pending the run (section 7) |
-| AC-3 Processing FPS from completed frames and elapsed time, with frame count and duration | Implemented and tested (section 2, section 6); value pending the run |
-| AC-4 Comparison with ≥15 FPS and rerun instructions | Rerun instructions done (section 5); comparison pending the run |
+| AC-2 Hardware, browser and MediaPipe versions, landmark configuration, camera resolution, lighting, duration recorded | Done: recorded in section 7 (laptop, chip, OS, browser, MediaPipe version, model SHA-256, landmark configuration, camera 1280×720 at 30 FPS, lighting, power, 60 s runs) |
+| AC-3 Processing FPS from completed frames and elapsed time, with frame count and duration | Done: 18.47, 18.71 and 18.56 FPS with frame counts and durations (section 7); median 18.56 |
+| AC-4 Comparison with ≥15 FPS and rerun instructions | Done: ≥15 FPS target met on this laptop (section 7); rerun instructions in section 5 |
 | AC-5 Branch `SB-57`, key in commits, PR to `main` | Done |
 | AC-6 Independent approval, checks, merge | Pending |
-| AC-7 Confluence record and Jira links | Pending |
+| AC-7 Confluence record and Jira links | Confluence summary page and a Jira comment with the PR link, evidence and limitations (merge pending) |
