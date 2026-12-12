@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# SB-57: the MediaPipe model and WASM files are fetched or copied locally and are not committed.
+public/models/
+public/wasm/

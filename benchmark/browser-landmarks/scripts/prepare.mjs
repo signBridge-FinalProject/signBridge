@@ -1,0 +1,16 @@
+// Copies the MediaPipe WASM runtime from node_modules into public/wasm so the
+// benchmark loads it from the local server (no CDN at run time).
+import { cpSync, existsSync, mkdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const root = new URL('../', import.meta.url)
+const from = new URL('node_modules/@mediapipe/tasks-vision/wasm/', root)
+const to = new URL('public/wasm/', root)
+
+if (!existsSync(from)) {
+  console.error('MediaPipe is not installed. Run "npm ci" in benchmark/browser-landmarks first.')
+  process.exit(1)
+}
+mkdirSync(to, { recursive: true })
+cpSync(fileURLToPath(from), fileURLToPath(to), { recursive: true })
+console.log('WASM runtime copied to public/wasm')

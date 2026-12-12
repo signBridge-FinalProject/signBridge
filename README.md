@@ -92,6 +92,7 @@ No participant evaluation or new recordings should begin until the required inst
 signBridge/
 ├── .github/workflows/        # Jira Done gate automation
 ├── backend/                  # Reserved for backend implementation
+├── benchmark/browser-landmarks/  # SB-57 browser landmark-processing benchmark
 ├── frontend/                 # React PWA shell and shared accessible layout
 ├── ml/eval/                  # MediaPipe evaluation scripts
 ├── docs/
@@ -102,6 +103,7 @@ signBridge/
 │   ├── BRANCHING.md
 │   ├── JIRA_DONE_AUTOMATION.md
 │   ├── ETHICS.md
+│   ├── benchmark/            # Device benchmark records (SB-57)
 │   ├── consent/              # Draft participant information / consent
 │   ├── datasets/             # Dataset access and exploration notes
 │   ├── literature-review/    # Review, bibliography and references
