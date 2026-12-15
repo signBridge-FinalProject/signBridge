@@ -4,7 +4,7 @@
 
 ## Status
 
-The evaluation tool, Linux smoke run and Windows demo-computer run are complete. Listener A reviewed the six samples. The [reviewer reported](https://github.com/signBridge-FinalProject/signBridge/pull/68#issuecomment-7746292428) that the second independent assessment was completed; its per-sample findings have not yet been recorded here. AC-3 and final PR approval remain pending evidence.
+The evaluation tool, Linux smoke run and Windows demo-computer run are complete. Two independent listeners assessed all six samples as intelligible. Their observations are summarised below. AC-3 is supported; final independent PR approval remains pending.
 
 ## Selected candidate and licensing
 
@@ -71,14 +71,20 @@ The first synthesis was slower. Initialization may contribute, but one run canno
 
 ## Manual listening
 
-Listener A confirmed hearing all six samples and confirmed intelligible, correct pronunciation for the final sentence. Individual pronunciation notes for the other five samples were not recorded. The reviewer [reported](https://github.com/signBridge-FinalProject/signBridge/pull/68#issuecomment-7746292428) that the independent assessment was complete. The second listener's per-sample observations are not available in this record. Record the actual observations for both listeners before closing AC-3; do not infer intelligibility or errors for unrecorded samples.
+Two independent listeners assessed all six samples. The private forms retain the individual observations. The public summary uses anonymous labels.
 
-## Remaining listener and review evidence
+| Samples | Listener A | Listener B |
+|---|---|---|
+| HASTANE, DOKTOR, YARDIM | 3/3 intelligible; voice sounds synthetic | 3/3 intelligible; slight clipping at word endings reported |
+| Hastane burada., Doktor burada., Yardıma ihtiyacım var. | 3/3 intelligible; voice sounds synthetic | 3/3 intelligible; no clipping reported |
+
+Both listeners reported 6/6 intelligible samples. The synthetic quality and slight word-ending clipping are quality limitations to monitor during the demo. Listener B did not separately transcribe the heard text. This is a qualitative assessment of these six samples.
+
+## Remaining follow-up
 
 1. Record the tested Git revision alongside the Windows measurements if it can be verified from the local checkout.
-2. Collect the second listener's completed assessment and the missing Listener A notes. Complete the private A/B review rows with actual intelligibility and pronunciation observations for each WAV. Avoid recording names or personal data in the public record.
-3. Summarise actual observations and any blockers in English. Keep WAV files and detailed local reports outside the repository. Share only authorised aggregate results.
-4. If the voice is unsuitable, record the cause and discuss alternatives with the team. Browser TTS is not an approved fallback under SB-69.
+2. Keep WAVs and detailed listener forms private. Preserve the actual observations, including the reported clipping, in the private record.
+3. Request independent PR approval before merging. If the voice is unsuitable, record the cause and discuss alternatives with the team. Browser TTS is not an approved fallback under SB-69.
 
 ## Automated checks
 
