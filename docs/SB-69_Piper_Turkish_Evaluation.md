@@ -4,7 +4,7 @@
 
 ## Status
 
-The evaluation tool and a Linux smoke run are complete. Demo-computer timing and two independent listener reviews remain pending. Do not mark the issue complete until those results and the licensing review have been recorded.
+The evaluation tool, Linux smoke run and Windows demo-computer run are complete. One listener has reviewed the six samples. A second independent listener and final review remain pending.
 
 ## Selected candidate and licensing
 
@@ -54,10 +54,29 @@ On 15 December 2026, Python 3.12.16, piper-tts 1.9.1 and ONNX Runtime 1.32.0 wer
 
 Model SHA-256 `2a1eeca0c95bbd0b941544c78f2e70403c12498f6f19a6b61c3f95aa2fed8e25`. No listening assessment was performed in this environment.
 
-## Demo-computer and listener evidence pending
+## Windows demo-computer measurement
 
-1. Run on the intended demo computer. Record the OS, Python, Piper and ONNX Runtime versions, tested Git revision, model hash, load time and per-phrase timings.
-2. Ask two listeners to independently listen to each WAV. Have them fill their A/B rows in the private CSV with intelligibility, what they heard and pronunciation issues. Avoid recording names or personal data in the public record.
+On 15 December 2026, the CPU evaluation ran on Windows 10 (build 26300, AMD64, GenuineIntel), Python 3.11.9, piper-tts 1.9.1 and ONNX Runtime 1.32.0. The model SHA-256 matched the pinned candidate. The config SHA-256 was `78a1d043af1f005527a76cccdde27bd628264db66069f179631288cfc7c92094`. Model loading took 0.530194 s.
+
+| Phrase | Generation (s) | Audio (s) | Real-time factor |
+|---|---:|---:|---:|
+| HASTANE | 2.395273 | 0.975238 | 2.456091 |
+| DOKTOR | 0.026193 | 0.998458 | 0.026234 |
+| YARDIM | 0.030098 | 0.905578 | 0.033236 |
+| Hastane burada. | 0.039961 | 1.486077 | 0.026890 |
+| Doktor burada. | 0.036469 | 1.381587 | 0.026396 |
+| Yardıma ihtiyacım var. | 0.047799 | 1.962086 | 0.024361 |
+
+The first synthesis was slower. Initialization may contribute, but one run cannot establish the cause or a latency distribution. The timings include WAV writing. The local Git revision was not captured in the supplied output.
+
+## Manual listening
+
+Listener A confirmed hearing all six samples and confirmed intelligible, correct pronunciation for the final sentence. Individual pronunciation notes for the other five samples were not recorded. Listener B has not yet evaluated the samples. No second review is inferred from the first.
+
+## Remaining listener and review evidence
+
+1. Record the tested Git revision alongside the Windows measurements if it can be verified from the local checkout.
+2. Ask a second listener to independently assess each WAV. Complete the private A/B review rows with actual intelligibility and pronunciation observations. Avoid recording names or personal data in the public record.
 3. Summarise actual observations and any blockers in English. Keep WAV files and detailed local reports outside the repository. Share only authorised aggregate results.
 4. If the voice is unsuitable, record the cause and discuss alternatives with the team. Browser TTS is not an approved fallback under SB-69.
 
