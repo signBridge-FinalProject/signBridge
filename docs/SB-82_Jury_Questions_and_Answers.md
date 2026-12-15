@@ -88,7 +88,7 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
 
 - SB-77 owner supplies the tested commit, environment, actual flow outcomes for all three signs, recoverable errors and cancellation results.
 - SB-81 supplies per-sign correct/total attempts, test conditions, observed end-to-end audio latency and defects. Keep results explicitly unmeasured until evidence arrives.
-- SB-84 and SB-76 owners confirm parity results and limitations. SB-78 owner records the team/advisor decision on permitted demo material and model use.
+- SB-84 and SB-76 owners confirm parity results and limitations. SB-78 records academic access as confirmed, jury display and model deployment as unclear, and public redistribution as outside the current scope. Obtain a team/advisor decision on the unclear uses before demonstrating restricted material.
 - Ceren updates answers and links to verified evidence. Yasmin reviews the brief and coordinates the slide/rehearsal alignment under SB-79. Record review and unresolved questions before the presentation.
 
 ## Jury feedback process
