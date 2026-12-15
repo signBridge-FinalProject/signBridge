@@ -4,11 +4,11 @@
 
 ## Status
 
-The evaluation tool, Linux smoke run and Windows demo-computer run are complete. One listener has reviewed the six samples. A second independent listener and final review remain pending.
+The evaluation tool, Linux smoke run and Windows demo-computer run are complete. Listener A reviewed the six samples. The [reviewer reported](https://github.com/signBridge-FinalProject/signBridge/pull/68#issuecomment-7746292428) that the second independent assessment was completed; its per-sample findings have not yet been recorded here. AC-3 and final PR approval remain pending evidence.
 
 ## Selected candidate and licensing
 
-- Engine used for the smoke run was `piper-tts==1.9.1` from PyPI, with GPL-3.0-or-later engine code. See the [Piper licensing guide](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md). Check GPL obligations before distributing the engine.
+- Engine used for the smoke run was `piper-tts==1.9.1` from PyPI, with GPL-3.0-or-later engine code, as recorded on the [piper-tts 1.9.1 release page](https://pypi.org/project/piper-tts/1.9.1/). The engine's GPL permits use and modification; when distributing it, retain copyright and license notices, provide the license and satisfy the applicable corresponding-source obligations. See the [GPL terms](https://www.gnu.org/licenses/gpl-3.0.html) and [Piper licensing guide](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md).
 - The candidate is `tr_TR-dfki-medium` from [piper-voices at revision 58a8b940](https://huggingface.co/rhasspy/piper-voices/tree/58a8b9408e89ae616f72cdef2df05ebce43aa58d/tr/tr_TR/dfki/medium). The [model card at that revision](https://huggingface.co/rhasspy/piper-voices/blob/58a8b9408e89ae616f72cdef2df05ebce43aa58d/tr/tr_TR/dfki/medium/MODEL_CARD) identifies the DFKI dataset as CC BY-NC-SA 4.0 and the rdh base as CC0.
 - [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) requires attribution, limits licensed use to noncommercial purposes and applies ShareAlike to adaptations when shared. The model card describes dataset licensing, and the engine does not grant rights to the voice weights. Retain the card and attribution, verify intended use and any distribution rights with the advisor. Keep voice files out of the repository.
 - This evaluation is for the academic, noncommercial demo. Commercial use or redistribution needs a separate review. The pinned card describes the tested copy; an older file with the same voice name may have a different training lineage.
@@ -67,16 +67,16 @@ On 15 December 2026, the CPU evaluation ran on Windows 10 (build 26300, AMD64, G
 | Doktor burada. | 0.036469 | 1.381587 | 0.026396 |
 | Yardıma ihtiyacım var. | 0.047799 | 1.962086 | 0.024361 |
 
-The first synthesis was slower. Initialization may contribute, but one run cannot establish the cause or a latency distribution. The timings include WAV writing. The local Git revision was not captured in the supplied output.
+The first synthesis was slower. Initialization may contribute, but one run cannot establish the cause or a latency distribution. The timings include WAV writing. The local Git revision was not captured in the supplied output and cannot be verified from this record. Capture `git rev-parse HEAD` alongside the environment and metrics on the next demo-computer run; note any uncommitted changes.
 
 ## Manual listening
 
-Listener A confirmed hearing all six samples and confirmed intelligible, correct pronunciation for the final sentence. Individual pronunciation notes for the other five samples were not recorded. Listener B has not yet evaluated the samples. No second review is inferred from the first.
+Listener A confirmed hearing all six samples and confirmed intelligible, correct pronunciation for the final sentence. Individual pronunciation notes for the other five samples were not recorded. The reviewer [reported](https://github.com/signBridge-FinalProject/signBridge/pull/68#issuecomment-7746292428) that the independent assessment was complete. The second listener's per-sample observations are not available in this record. Record the actual observations for both listeners before closing AC-3; do not infer intelligibility or errors for unrecorded samples.
 
 ## Remaining listener and review evidence
 
 1. Record the tested Git revision alongside the Windows measurements if it can be verified from the local checkout.
-2. Ask a second listener to independently assess each WAV. Complete the private A/B review rows with actual intelligibility and pronunciation observations. Avoid recording names or personal data in the public record.
+2. Collect the second listener's completed assessment and the missing Listener A notes. Complete the private A/B review rows with actual intelligibility and pronunciation observations for each WAV. Avoid recording names or personal data in the public record.
 3. Summarise actual observations and any blockers in English. Keep WAV files and detailed local reports outside the repository. Share only authorised aggregate results.
 4. If the voice is unsuitable, record the cause and discuss alternatives with the team. Browser TTS is not an approved fallback under SB-69.
 
