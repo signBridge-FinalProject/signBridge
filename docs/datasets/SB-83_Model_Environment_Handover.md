@@ -26,7 +26,7 @@ Not included: the landmark-to-feature contract and 543/553 mapping (SB-72), brow
 | `ml/train/predict_video.py` | Video(s) → landmarks → features → scores (SB-75) |
 | `ml/eval/check_tasks_setup.py` | Tasks HolisticLandmarker setup check (SB-76); prints counts only |
 | `ml/train/train_baseline.py` | `predict` accepts a model without training IDs (minimal change) |
-| `ml/train/tests/test_handover.py`, `test_predict_video.py` | 24 tests on fabricated data, no mediapipe (17 in the first commit, 7 added after the PR #73 review) |
+| `ml/train/tests/test_handover.py`, `test_predict_video.py` | 37 tests on fabricated data, no mediapipe (17 in the first commit, 7 added after the first PR #73 review, 13 after the second) |
 | `ml/requirements-test.txt` | Test environment |
 | `ml/eval/requirements-legacy-fallback.txt` | mediapipe 0.10.21 fallback |
 | `ml/eval/requirements-tasks.txt` | mediapipe 1.3.0 Tasks environment |
@@ -117,6 +117,11 @@ python ml/train/handover.py export-model --model <private>/sb64/all365/model.jso
 python ml/train/handover.py export-vectors --model <private>/handover/runtime-model-sb64-all365-v1.json \
     --val-dir <private>/landmarks/val --out <private>/handover --per-class 2
 ```
+
+`verify-baseline` runs every requested check, prints counts only, and exits with 1 if any check failed or could not be verified:
+
+- `--predictions`: the sample ID sets of the local clips and of the CSV are compared in both directions. It prints the number of clips without a CSV row and of CSV rows without a local clip. Any difference, a duplicate `sample_id` row, a different predicted class, a non-finite stored or computed probability, or a difference above the 5e-5 rounding is a `FAILED` line.
+- `--source-model`: separation has three outcomes. *Verified* means at least one training and one validation ID, every ID parsed as `signer<N>_sample<M>` (full match), and no shared signer or sample ID. *FAILED* means an overlap. *NOT VERIFIED* means an empty training list, no validation clip, a missing `train_sample_ids` field or an unparsed ID. An overlap and an unparsed ID are both reported. Only *verified* allows exit code 0.
 
 **SB-75 command** (legacy environment; scikit-learn is not needed):
 
@@ -257,6 +262,54 @@ Each test that writes `.npz` files checks that the scores of each entry are reco
 - Collision check: two different validation videos (DOKTOR and YARDIM) were copied under the same file name into two folders and run in one command, in both legacy environments. Exit code 0, two `.npz` files, predicted DOKTOR and YARDIM. Each entry's scores were recomputed exactly from its own `.npz` in the same environment; compared with the other `.npz`, the maximum difference was 1.00.
 - A second run into an existing output folder: refused with exit code 2, nothing written.
 
+### 7.2 After the second PR #73 review
+
+Review findings (reproduced with the code of `becc4f2`, fabricated data): `verify-baseline` exited with 0 in each of these cases:
+
+- one validation clip missing locally while the CSV was intact
+- a duplicate CSV row
+- a NaN probability in the CSV
+- an empty training ID list
+- an unparseable training or validation ID
+
+The fix is described in section 4. The JSON formatting, the privacy check and the checksum writing are now shared by the model export and the vector export; the output bytes are unchanged.
+
+All runs in this subsection: 15 December 2026, branch `SB-83`, uncommitted working tree on top of `becc4f2`, same machine and environments as above.
+
+**Tests** (test environment):
+
+| Command | Result |
+|---|---|
+| `pytest ml/eval/tests` | 176 passed |
+| `pytest ml/train/tests` | 46 passed (33 before; 13 new) |
+| `pytest ml/data` | 20 passed |
+| `backend/db`: `python -m unittest discover -s tests` | 53 tests OK |
+
+The 13 new tests cover these cases:
+
+- a clip removed while the CSV stays intact
+- a CSV row removed
+- one ID only in the clips and another only in the CSV (equal set sizes)
+- a duplicate CSV row
+- a NaN probability
+- an empty training list
+- an unparseable training ID
+- an unparseable validation ID
+- an overlap together with an unparsed ID
+- two failing checks in one run
+- a full match (exit 0)
+- full-match signer parsing
+- the shared writer refusing an ID-like token for both exports
+
+Each `verify-baseline` test asserts that no sample ID is printed. Each of the two fixes was broken on purpose once: comparing the ID sets in one direction only made 2 tests fail, and never reporting *NOT VERIFIED* made 5 tests fail. After the code was restored, all 46 passed.
+
+**Real runs:**
+
+- Every real training ID (365 and 120) and validation ID (58) parses with the full match.
+- `verify-baseline` for both models: Experiment B 58/58, Experiment A 57/58. ID sets were equal in both directions (58 clips, 58 CSV rows), with the same class as `predictions.csv` for 58/58 clips. Signers: 31 training and 6 validation, 0 shared signers, 0 shared sample IDs, 0 unparsed IDs, separation verified. Both exited with 0.
+- The same check on a temporary copy of the validation folder with one clip removed reported 1 CSV row without a local clip and exited with 1.
+- The runtime model and the parity vectors were exported again into a new temporary folder. Both files and their `.sha256` files are byte-identical to the handover package, with the SHA-256 values in sections 5 and 6. The package was not changed.
+
 ## 8. Train/validation separation
 
 Recomputed here from the source `model.json` files and the 58 validation `.npz` files:
@@ -274,7 +327,7 @@ Signer numbers are parsed from the AUTSL sample IDs (`signerX_sampleY`). SB-46 r
 
 ## 9. Data handling
 
-- The runtime model, the parity vectors, the `.npz` files, the videos, `model.json`, `predictions.csv` and `metrics.json` stay outside Git, Jira and Confluence. The handover package is sent privately to the reviewer.
+- The runtime model, the parity vectors, the `.npz` files, the videos, `model.json`, `predictions.csv` and `metrics.json` stay outside Git, Jira and Confluence. The handover package is sent privately to Kutay, the SB-74 owner.
 - The supplied `metrics.json` files contain an unredacted command line from before the path redaction was merged. They are not copied anywhere.
 - All three scripts refuse to write inside the repository unless the path is gitignored. Their output to the terminal is aggregates only. `predict_video.py --anonymise` keeps input paths, file names and stems out of the console and `results.json`, including error messages. The `.npz` files it writes still carry the original stem and metadata, so its output folder is private. It never overwrites an earlier run.
 - The handover folder was searched for `signer`, `sample` + digits, `_color`, user names, `/Users/` and `C:\`: 0 hits.

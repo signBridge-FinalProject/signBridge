@@ -156,7 +156,7 @@ def test_verify_baseline_prints_aggregates_only(trained, capsys):
     assert rc == 0
     assert "correct: 9/9" in text and "same predicted class 9/9" in text and "within rounding" in text
     assert "distinct training signers 6, distinct validation signers 3, shared signers 0, shared sample IDs 0" in text
-    assert "train/validation separation: no shared signers, no shared sample IDs" in text
+    assert "train/validation separation verified: no shared signers, no shared sample IDs" in text
     assert not ID_TOKEN.search(text)
 
 
@@ -174,6 +174,172 @@ def test_verify_baseline_fails_on_overlap(trained, tmp_path, capsys, extra_ids, 
     text = capsys.readouterr().out
     assert rc == 1
     assert f"FAILED: training and validation overlap ({shared})" in text
+
+
+# ----------------------------------------------------------------------------- incomplete evidence (PR #73)
+def all_ids(root):
+    source = json.loads((root / "sb64" / "model.json").read_text())
+    val = [p.stem[:-len("_color")] for p in (root / "val").glob("*.npz")]
+    return source["train_sample_ids"] + val
+
+
+def verify(root, capsys, val_dir=None, predictions=None, source_model=None):
+    """Run verify-baseline; return (exit code, stdout + stderr). Asserts that no sample ID is printed."""
+    sb64 = root / "sb64"
+    args = ["verify-baseline", "--model", str(sb64 / "model.json"), "--val-dir", str(val_dir or root / "val")]
+    if predictions is not False:
+        args += ["--predictions", str(predictions or sb64 / "predictions.csv")]
+    if source_model is not False:
+        args += ["--source-model", str(source_model or sb64 / "model.json")]
+    rc = ho.main(args)
+    captured = capsys.readouterr()
+    text = captured.out + captured.err
+    assert not ID_TOKEN.search(text)
+    assert not any(i in text for i in all_ids(root))
+    return rc, text
+
+
+def val_copy(root, tmp_path, drop=()):
+    import shutil
+    dst = tmp_path / "val"
+    shutil.copytree(root / "val", dst)
+    for sid in drop:
+        (dst / f"{sid}_color.npz").unlink()
+    return dst
+
+
+def csv_copy(root, tmp_path, drop=(), duplicate=None, nan_row=None):
+    lines = (root / "sb64" / "predictions.csv").read_text().splitlines()
+    out = [lines[0]]
+    for line in lines[1:]:
+        sid = line.split(",")[0]
+        if sid in drop:
+            continue
+        if sid == nan_row:
+            line = ",".join(line.split(",")[:-1] + ["nan"])
+        out.append(line)
+        if sid == duplicate:
+            out.append(line)
+    path = tmp_path / "predictions.csv"
+    path.write_text("\n".join(out) + "\n")
+    return path
+
+
+def source_copy(root, tmp_path, train_ids):
+    source = json.loads((root / "sb64" / "model.json").read_text())
+    source["train_sample_ids"] = train_ids
+    path = tmp_path / "source.json"
+    path.write_text(json.dumps(source))
+    return path
+
+
+def test_full_match_exits_zero(trained, capsys):
+    rc, text = verify(trained, capsys)
+    assert rc == 0
+    assert "ID sets equal: 9 clips, 9 CSV rows" in text
+    assert "train/validation separation verified" in text
+
+
+def test_missing_clip_with_intact_csv_fails(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, val_dir=val_copy(trained, tmp_path, drop=["signer80_sample520"]))
+    assert rc == 1
+    assert "FAILED: ID sets differ: 0 clips without a CSV row, 1 CSV rows without a local clip" in text
+
+
+def test_missing_csv_row_with_all_clips_fails(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, predictions=csv_copy(trained, tmp_path, drop=["signer81_sample831"]))
+    assert rc == 1
+    assert "FAILED: ID sets differ: 1 clips without a CSV row, 0 CSV rows without a local clip" in text
+
+
+def test_same_size_but_different_id_sets_fail(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, val_dir=val_copy(trained, tmp_path, drop=["signer80_sample520"]),
+                      predictions=csv_copy(trained, tmp_path, drop=["signer81_sample831"]))
+    assert rc == 1
+    assert "FAILED: ID sets differ: 1 clips without a CSV row, 1 CSV rows without a local clip" in text
+
+
+def test_duplicate_csv_row_fails(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, predictions=csv_copy(trained, tmp_path, duplicate="signer82_sample2112"))
+    assert rc == 1
+    assert "FAILED: 1 duplicate sample_id rows in predictions.csv" in text
+
+
+def test_nan_probability_in_csv_fails(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, predictions=csv_copy(trained, tmp_path, nan_row="signer80_sample520"))
+    assert rc == 1
+    assert "FAILED: 1 non-finite probabilities" in text
+    assert "within rounding" not in text
+
+
+def test_empty_training_ids_are_not_verified(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, predictions=False, source_model=source_copy(trained, tmp_path, []))
+    assert rc == 1
+    assert "NOT VERIFIED: train/validation separation (0 training IDs" in text
+    assert "no shared signers" not in text
+
+
+def test_unparsed_training_id_is_not_verified(trained, tmp_path, capsys):
+    source = json.loads((trained / "sb64" / "model.json").read_text())
+    ids = source["train_sample_ids"] + ["clip-without-signer"]
+    rc, text = verify(trained, capsys, predictions=False, source_model=source_copy(trained, tmp_path, ids))
+    assert rc == 1
+    assert "NOT VERIFIED: train/validation separation (" in text
+    assert "1 IDs without a signer number" in text
+    assert "no shared signers" not in text
+
+
+def test_unparsed_validation_id_is_not_verified(trained, tmp_path, capsys):
+    val = val_copy(trained, tmp_path)
+    write_npz(val, "clip-without-signer", 52, "val", 4242)
+    rc, text = verify(trained, capsys, val_dir=val, predictions=False)
+    assert rc == 1
+    assert "1 IDs without a signer number" in text
+    assert "no shared signers" not in text
+
+
+def test_overlap_and_unparsed_are_both_reported(trained, tmp_path, capsys):
+    source = json.loads((trained / "sb64" / "model.json").read_text())
+    ids = source["train_sample_ids"] + ["signer80_sample520", "clip-without-signer"]
+    rc, text = verify(trained, capsys, predictions=False, source_model=source_copy(trained, tmp_path, ids))
+    assert rc == 1
+    assert "FAILED: training and validation overlap (1 shared signers, 1 shared sample IDs)" in text
+    assert "NOT VERIFIED" in text
+
+
+def test_one_failed_check_does_not_hide_others(trained, tmp_path, capsys):
+    rc, text = verify(trained, capsys, val_dir=val_copy(trained, tmp_path, drop=["signer80_sample520"]),
+                      source_model=source_copy(trained, tmp_path, []))
+    assert rc == 1
+    assert "FAILED: ID sets differ" in text
+    assert "NOT VERIFIED" in text
+
+
+def test_signer_ids_need_a_full_match():
+    assert ho.signer_of("signer12_sample345") == 12
+    for bad in ("xsigner12_sample345", "signer12_sample345_extra", "signer12", "signer_sample1"):
+        assert ho.signer_of(bad) is None
+
+
+# ----------------------------------------------------------------------------- shared private writer (P3)
+def test_private_writer_refuses_id_like_tokens_for_both_exports(trained, tmp_path, capsys):
+    source = json.loads((trained / "sb64" / "model.json").read_text())
+    source["feature_config"]["normalisation"] = "see signer7_sample1"
+    bad_source = tmp_path / "bad-source.json"
+    bad_source.write_text(json.dumps(source))
+    out_model = tmp_path / "model-out"
+    assert ho.main(["export-model", "--model", str(bad_source), "--version", "v", "--out", str(out_model)]) == 1
+    assert not out_model.exists() or not any(out_model.iterdir())
+
+    runtime = json.loads(export(trained).read_text())
+    runtime["model_version"] = "signer7_sample1"
+    bad_runtime = tmp_path / "bad-runtime.json"
+    bad_runtime.write_text(json.dumps(runtime))
+    out_vec = tmp_path / "vec-out"
+    assert ho.main(["export-vectors", "--model", str(bad_runtime), "--val-dir", str(trained / "val"),
+                    "--out", str(out_vec)]) == 1
+    assert not out_vec.exists() or not any(out_vec.iterdir())
+    assert "refusing to write" in capsys.readouterr().err
 
 
 def test_signer_counts_with_overlap():

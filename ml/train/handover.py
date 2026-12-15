@@ -137,8 +137,23 @@ def private_hits(text, ids=()):
     return len(PRIVATE_PATTERN.findall(text)) + sum(text.count(i) for i in ids if i)
 
 
+def write_private_json(path, doc, ids, what):
+    """Format ``doc``, refuse on any private-looking token or given ID, else write it and its .sha256.
+
+    Returns the SHA-256 of the written bytes, or None if nothing was written.
+    """
+    text = json.dumps(doc, indent=1, ensure_ascii=True) + "\n"
+    hits = private_hits(text, ids)
+    if hits:
+        print(f"refusing to write: {hits} private-looking tokens in the {what}", file=sys.stderr)
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return write_with_checksum(path, text)
+
+
 def signer_of(sample_id):
-    m = SIGNER_ID.search(sample_id)
+    """Signer number of an AUTSL ID ``signer<N>_sample<M>`` (full match), else None."""
+    m = SIGNER_ID.fullmatch(sample_id)
     return int(m.group(1)) if m else None
 
 
@@ -190,10 +205,6 @@ def build_runtime(source, source_sha256, version):
     }
 
 
-def runtime_text(runtime):
-    return json.dumps(runtime, indent=1, ensure_ascii=True) + "\n"
-
-
 def cmd_export_model(a):
     if not VERSION_OK.match(a.version):
         print("--version may use only letters, digits, '.', '_' and '-' (max 64)", file=sys.stderr)
@@ -208,15 +219,10 @@ def cmd_export_model(a):
     except ValueError as exc:
         print(f"invalid source model: {exc}", file=sys.stderr)
         return 1
-    text = runtime_text(runtime)
-    hits = private_hits(text, source.get("train_sample_ids", []))
-    if hits:
-        print(f"refusing to write: {hits} private-looking tokens in the runtime model", file=sys.stderr)
-        return 1
-
-    out.mkdir(parents=True, exist_ok=True)
     path = out / f"runtime-model-{a.version}.json"
-    digest = write_with_checksum(path, text)
+    digest = write_private_json(path, runtime, source.get("train_sample_ids", []), "runtime model")
+    if digest is None:
+        return 1
 
     reloaded = json.loads(path.read_text(encoding="utf-8"))
     for key in ("classes", "scaler_mean", "scaler_scale", "coef", "intercept"):
@@ -233,9 +239,110 @@ def cmd_export_model(a):
 
 
 # ----------------------------------------------------------------------------- verify-baseline
+ROUNDING = 5e-5 + 1e-12  # predictions.csv stores probabilities rounded to 4 decimals
+
+
 def read_predictions(path):
+    """Rows of a SB-64 predictions.csv (a list, so duplicate sample IDs stay visible)."""
     with open(path, newline="", encoding="utf-8") as f:
-        return {r["sample_id"]: r for r in csv.DictReader(f)}
+        return list(csv.DictReader(f))
+
+
+def stored_probabilities(row, classes):
+    """Stored probabilities of one CSV row; an unreadable value becomes NaN (counted as non-finite)."""
+    values = []
+    for k in classes:
+        try:
+            values.append(float(row[f"p_{k}"]))
+        except (KeyError, TypeError, ValueError):
+            values.append(float("nan"))
+    return np.array(values)
+
+
+def check_predictions(path, val, pred, proba, classes):
+    """Compare with predictions.csv in both directions. Prints counts only; True if everything matches."""
+    rows = read_predictions(path)
+    ref = {}
+    duplicates = 0
+    for r in rows:
+        duplicates += r["sample_id"] in ref
+        ref.setdefault(r["sample_id"], r)
+    clip_ids = {c["sample_id"] for c in val}
+    no_row, no_clip = len(clip_ids - set(ref)), len(set(ref) - clip_ids)
+
+    compared = same = non_finite = 0
+    max_diff = 0.0
+    for c, p, pr in zip(val, pred, proba):
+        r = ref.get(c["sample_id"])
+        if r is None:
+            continue
+        compared += 1
+        same += int(r["predicted_class"]) == p
+        stored = stored_probabilities(r, classes)
+        bad = ~np.isfinite(stored) | ~np.isfinite(pr)
+        non_finite += int(bad.sum())
+        if not bad.all():
+            max_diff = max(max_diff, float(np.abs(stored - pr)[~bad].max()))
+
+    ok = True
+    if no_row or no_clip:
+        print(f"FAILED: ID sets differ: {no_row} clips without a CSV row, {no_clip} CSV rows without a local clip")
+        ok = False
+    else:
+        print(f"ID sets equal: {len(clip_ids)} clips, {len(ref)} CSV rows")
+    if duplicates:
+        print(f"FAILED: {duplicates} duplicate sample_id rows in predictions.csv")
+        ok = False
+    print(f"predictions.csv: {compared} clips compared; same predicted class {same}/{compared}")
+    if same != compared:
+        print(f"FAILED: {compared - same} clips with a different predicted class")
+        ok = False
+    if non_finite:
+        print(f"FAILED: {non_finite} non-finite probabilities (stored or computed)")
+        ok = False
+    else:
+        within = max_diff <= ROUNDING
+        print(f"max |probability difference| {max_diff:.3g} (stored values are rounded to 4 decimals, "
+              f"so up to 5e-05 is rounding): {'within rounding' if within else 'EXCEEDS rounding'}")
+        ok = ok and within
+    return ok
+
+
+def check_separation(train_ids, val_ids):
+    """Verified, FAILED (overlap) or NOT VERIFIED (no training IDs, unparsed IDs). True only if verified."""
+    s = signer_counts(train_ids, val_ids)
+    print(f"distinct training signers {s['train_signers']}, distinct validation signers {s['val_signers']}, "
+          f"shared signers {s['shared_signers']}, shared sample IDs {s['shared_sample_ids']}, "
+          f"IDs without a signer number {s['unparsed_ids']}")
+    overlap = s["shared_signers"] or s["shared_sample_ids"]
+    unknown = s["train_samples"] == 0 or s["val_samples"] == 0 or s["unparsed_ids"] > 0
+    if overlap:
+        print(f"FAILED: training and validation overlap ({s['shared_signers']} shared signers, "
+              f"{s['shared_sample_ids']} shared sample IDs)")
+    if unknown:
+        print(f"NOT VERIFIED: train/validation separation ({s['train_samples']} training IDs, "
+              f"{s['val_samples']} validation IDs, {s['unparsed_ids']} IDs without a signer number)")
+    if overlap or unknown:
+        return False
+    print("train/validation separation verified: no shared signers, no shared sample IDs")
+    return True
+
+
+def check_source_model(path, model, val):
+    """Source hash (runtime model only), training-ID hash and the separation check."""
+    raw = Path(path).read_bytes()
+    source = json.loads(raw.decode("utf-8"))
+    ok = True
+    if model.get("source_model_sha256"):
+        same = model["source_model_sha256"] == sha256_bytes(raw)
+        print(f"runtime model source hash matches --source-model: {'yes' if same else 'NO'}")
+        ok = same
+    ids = source.get("train_sample_ids")
+    if ids is None:
+        print("NOT VERIFIED: train/validation separation (source model has no train_sample_ids)")
+        return False
+    print(f"training IDs: {len(ids)}  sha256 of newline-joined IDs: {sha256_bytes(chr(10).join(ids).encode())}")
+    return check_separation(ids, [c["sample_id"] for c in val]) and ok
 
 
 def cmd_verify_baseline(a):
@@ -255,52 +362,16 @@ def cmd_verify_baseline(a):
     for c, row in zip(classes, metrics["confusion_matrix"]):
         print(f"  {c:>4}: {row}")
 
-    rc = 0
+    # Run every requested check, then fail if any of them failed.
+    results = []
     if a.predictions:
-        ref = read_predictions(a.predictions)
-        compared = same = 0
-        max_diff = 0.0
-        for c, p, pr in zip(val, pred, proba):
-            r = ref.get(c["sample_id"])
-            if r is None:
-                continue
-            compared += 1
-            same += int(r["predicted_class"]) == p
-            stored = np.array([float(r[f"p_{k}"]) for k in classes])
-            max_diff = max(max_diff, float(np.abs(stored - pr).max()))
-        missing = len(val) - compared
-        within = max_diff <= 5e-5 + 1e-12
-        print(f"predictions.csv: {compared} clips compared, {missing} not found, "
-              f"{len(ref) - compared} extra rows; same predicted class {same}/{compared}")
-        print(f"max |probability difference| {max_diff:.3g} (stored values are rounded to 4 decimals, "
-              f"so up to 5e-05 is rounding): {'within rounding' if within else 'EXCEEDS rounding'}")
-        if missing or same != compared or not within:
-            rc = 1
-
+        results.append(check_predictions(a.predictions, val, pred, proba, classes))
     if a.source_model:
-        raw = Path(a.source_model).read_bytes()
-        source = json.loads(raw.decode("utf-8"))
-        ids = source.get("train_sample_ids")
-        if ids is None:
-            print("source model has no train_sample_ids: signer check not possible", file=sys.stderr)
-            return 1
-        if model.get("source_model_sha256"):
-            ok = model["source_model_sha256"] == sha256_bytes(raw)
-            print(f"runtime model source hash matches --source-model: {'yes' if ok else 'NO'}")
-            rc = rc or (0 if ok else 1)
-        print(f"training IDs: {len(ids)}  sha256 of newline-joined IDs: "
-              f"{sha256_bytes(chr(10).join(ids).encode())}")
-        s = signer_counts(ids, [c["sample_id"] for c in val])
-        print(f"distinct training signers {s['train_signers']}, distinct validation signers {s['val_signers']}, "
-              f"shared signers {s['shared_signers']}, shared sample IDs {s['shared_sample_ids']}, "
-              f"IDs without a signer number {s['unparsed_ids']}")
-        if s["shared_signers"] or s["shared_sample_ids"]:
-            print(f"FAILED: training and validation overlap ({s['shared_signers']} shared signers, "
-                  f"{s['shared_sample_ids']} shared sample IDs)")
-            rc = 1
-        else:
-            print("train/validation separation: no shared signers, no shared sample IDs")
-    return rc
+        results.append(check_source_model(a.source_model, model, val))
+    if not all(results):
+        print(f"verify-baseline: {results.count(False)} of {len(results)} checks failed or not verified")
+        return 1
+    return 0
 
 
 def load_val(val_dir, classes):
@@ -391,14 +462,10 @@ def cmd_export_vectors(a):
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    text = json.dumps(doc, indent=1, ensure_ascii=True) + "\n"
-    hits = private_hits(text, [c["sample_id"] for c in val])
-    if hits:
-        print(f"refusing to write: {hits} private-looking tokens in the vectors", file=sys.stderr)
-        return 1
-    out.mkdir(parents=True, exist_ok=True)
     path = out / f"parity-vectors-{model['model_version']}.json"
-    digest = write_with_checksum(path, text)
+    digest = write_private_json(path, doc, [c["sample_id"] for c in val], "vectors")
+    if digest is None:
+        return 1
     ok = check_vectors(json.loads(path.read_text(encoding="utf-8")), model)
 
     real = [c for c in doc["cases"] if c["source"] == "validation-derived"]
