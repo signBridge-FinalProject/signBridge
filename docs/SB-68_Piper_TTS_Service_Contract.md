@@ -50,7 +50,7 @@ Reports readiness so the application can show "service not ready" before the use
 Response `200 application/json`:
 
 ```json
-{ "status": "ready", "voice": "<voice name from SB-69>", "sampleRate": 22050 }
+{ "status": "ready", "voice": "tr_TR-dfki-medium", "sampleRate": 22050 }
 ```
 
 `status` has three values, so that loading and failure can be told apart:
@@ -61,7 +61,7 @@ Response `200 application/json`:
 | `loading` | Model load in progress | Show "not ready"; the application may check again shortly |
 | `failed` | Model load failed; the service will not become ready without a restart or fix | Show the Turkish error; do not keep retrying; report to the team |
 
-`sampleRate` is a JSON integer in Hz, not a string. **22050 is illustrative only**, not a verified rate. Confirm the voice name, native sample rate, channel count and bit depth against the actual SB-69 WAV output before recording final values. The candidate `tr_TR-dfki-medium`, 22,050 Hz, mono, 16-bit remains unconfirmed here.
+`sampleRate` is a JSON integer in Hz, not a string, read by the service from its real warm-up WAV. **Measured in SB-70 from real Piper output** (piper-tts 1.9.1, the pinned SB-69 voice, on Emir's Mac, 16 December 2026): voice `tr_TR-dfki-medium`, 22,050 Hz, mono, 16-bit PCM, and health `sampleRate` 22050 matching the WAV. A demo-computer check is pending ([SB-70 record](SB-70_Local_Piper_Service.md#measurements)).
 
 For `loading` and `failed`, omit `voice` and `sampleRate`; `failed` adds `"error": "model_load_failed"` (a code only, no file paths or exception text).
 
@@ -84,8 +84,8 @@ Request body:
 
 Success response `200`:
 
-- `Content-Type: audio/wav` (WAV container; channel count and bit depth **[TO CONFIRM]** from SB-69 output, expected mono 16-bit PCM).
-- Sample rate = the loaded voice model's rate (`sampleRate` in `/v1/health`); the expected 22,050 Hz, mono, 16-bit must be confirmed against real SB-69 output.
+- `Content-Type: audio/wav` (WAV container; mono 16-bit PCM, measured from real Piper output in SB-70 on Emir's Mac; demo-computer check pending).
+- Sample rate = the loaded voice model's rate (`sampleRate` in `/v1/health`); 22,050 Hz for `tr_TR-dfki-medium`, measured in SB-70 as above.
 - Header `X-Request-Id`: echo of the request id.
 - Header `Cache-Control: no-store`.
 - Body: the complete WAV file (no streaming in Sprint 6).
@@ -152,6 +152,8 @@ Service (SB-70):
 
 Emir reports that SB-69 measured approximately 2.4 s for the first synthesis and 0.03–0.05 s for subsequent phrases. These are reported measurements, not independently reverified in this revision, and do not establish a safe deadline for every accepted 500-code-point text.
 
+**SB-70 measurements (Emir's Mac only, 16 December 2026, three runs; not the demo computer):** start to `ready` including warm-up 0.46–0.65 s; first request after warm-up 0.030–0.032 s; later short phrases 0.029–0.065 s; a valid 500-code-point Turkish text 1.02–1.09 s for about 37 s of audio. Times are measured by the client and include the whole WAV response. SB-70 proposes a 10 s server deadline, a 15 s client timeout and a 60 s startup limit ([reasons](SB-70_Local_Piper_Service.md#proposed-limits)). These remain **proposals** until Emir and Yasmin agree on them; demo-computer measurements are pending.
+
 **Known limitation:** an HTTP timeout does not prove Piper stopped internally. If A never finishes, sequential synthesis capacity may remain occupied and later requests may also time out. Manual service restart or another explicitly documented recovery action may be required. Bounded error responses do not imply automatic recovery. Emir accepted this limitation in his comment of 15 December 2026.
 
 ## 7. Privacy and logging
@@ -198,19 +200,18 @@ Agreement is recorded only after explicit confirmation against the revised PR. F
 
 | Role | Person | Status | Pending action |
 | --- | --- | --- | --- |
-| Piper service owner (SB-70) | Emir | Agreed to the SB-70 service behaviour (sequential processing, total deadline including queue waiting) in revision `15637c2` on 15 December 2026 ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7746135777)). The check was a small prototype with a stub engine, **not Piper**. **Final approval pending** until the revision that records the numeric limits, the SB-69 WAV format and the origin/port check. | Give final approval on that later revision. |
+| Piper service owner (SB-70) | Emir | Agreed to the SB-70 service behaviour (sequential processing, total deadline including queue waiting) in revision `15637c2` on 15 December 2026 ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7746135777)); that check used a stub engine, not Piper. **Approved revision `68afd37` on 15 December 2026** ([PR #72](https://github.com/signBridge-FinalProject/signBridge/pull/72)), with the numeric limits, the WAV format and the real Piper checks to be settled in SB-70. | None for this approval. Numeric limits: agree with Yasmin. |
 | Application connection owner (SB-71) | Yasmin | Agreed on 15 December 2026 to implement the request, cancellation and stale-audio rules in revision `15637c2` ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7747325903)). This is agreement on the contract, not a statement that implementation is complete. | None for this agreement. |
-| Integration owner (SB-77) and planned reviewer | Ege | Pending; changes requested on the earlier revision | Re-review the revised contract and confirm integration agreement. |
+| Integration owner (SB-77) and planned reviewer | Ege | **Approved revision `68afd37` for SB-77 integration** ([PR #72](https://github.com/signBridge-FinalProject/signBridge/pull/72)). | None for this approval. |
 
-Ceren also requested changes on the earlier revision and is requested to re-review. No reviewer approval is claimed by this document.
+Ceren also requested changes on the earlier revision and is requested to re-review. No approval from Ceren is claimed by this document.
 
 Selected Sprint 6 decisions: sequential synthesis, no DELETE endpoint, total server deadline including queue waiting, preview origin `http://127.0.0.1:4173`, default Piper port `8001`, and the endpoint-specific Origin policy in section 2.
 
 Outstanding verification/agreement:
-- Start the real Piper service on port 8001 together with the preview at `http://127.0.0.1:4173`, and verify service-side `Origin` enforcement (SB-70). The application-side sign-in and reload check is recorded in section 2.1.
-- Confirm the actual SB-69 voice name, sample rate, channel count and bit depth from WAV evidence.
-- Agree numeric total server/client/startup limits from measurements; account for queue waiting and longer accepted text.
-- Implement and test, in SB-70, the independent deadline response while an earlier request is stuck (feasibility confirmed by Emir using a stub-engine prototype, not Piper).
-- Record Emir's final approval and Ege's integration agreement against the resulting PR revision.
+- Start the real Piper service on port 8001 together with the preview at `http://127.0.0.1:4173` on the demo computer, and verify service-side `Origin` enforcement there (SB-70). The application-side sign-in and reload check is recorded in section 2.1. Service-side `Origin` enforcement is implemented and tested in SB-70 with a fake engine and checked with the real voice on Emir's Mac; the demo-computer check is pending.
+- Voice name, sample rate, channel count and bit depth: measured from real Piper WAV output in SB-70 on Emir's Mac (section 3.1); confirm on the demo computer.
+- Agree numeric total server/client/startup limits from measurements; account for queue waiting and longer accepted text. SB-70 proposals are in section 6.
+- The independent deadline response while an earlier request is stuck is implemented in SB-70 and tested with a fake engine in a real worker process (scenario 18). The joint client test with SB-71 is pending.
 
-These checks remain pending. This revision supplies the contract requirements and proposed deployment configuration; it does not claim a running service, completed integration or measured acceptance results.
+This revision does not claim completed integration or demo-computer results.
