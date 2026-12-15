@@ -15,12 +15,17 @@ Scope: the interface between the SignBridge-TR browser application and the small
 
 | Item | Value |
 | --- | --- |
-| Bind address | `127.0.0.1` only (never `0.0.0.0`) |
-| Port | Default `8001`, configurable by environment variable. **[TO CONFIRM]** that it does not clash with the app dev/preview server or the existing demo-session server on the demo computer. |
-| Base path | `/v1` |
-| Allowed origin | Exactly the origin the demo application is served from, set by configuration **[TO CONFIRM: real origin/port of the demo build]**. No wildcard (`*`). |
-| Credentials | None. No cookies or authorization headers are sent to this service. |
-| CORS | Reply with `Access-Control-Allow-Origin` equal to the configured origin only. Handle `OPTIONS` preflight (the JSON `Content-Type` triggers one): `Access-Control-Allow-Methods: GET, POST, OPTIONS` (add `DELETE` only if the optional cancel endpoint is implemented), `Access-Control-Allow-Headers: Content-Type`. Every response also carries `Access-Control-Expose-Headers: X-Request-Id` so the browser application can read that header. Requests from other origins receive `403 origin_not_allowed`. |
+| Bind address | `127.0.0.1` only (never `0.0.0.0`). |
+| Piper port | Default `8001`, configurable by environment variable. **Demo-computer availability check pending:** run the application, its existing session middleware and Piper together and record the actual listening ports. A repository port search is not machine-level verification. |
+| Base path | `/v1`. |
+| Demo application origin | Selected configuration: **`http://127.0.0.1:4173`** (production preview), with no trailing slash. Open the demo using exactly this address, not `localhost`. **Verification pending:** confirm this origin works with the existing login/session flow and Piper on the demo computer. Do not silently substitute another port or host. |
+| Credentials | No cookies or authorization headers are sent to Piper. Origin validation is a browser-access policy, not authentication of a person or a local program. |
+| `POST /v1/speech` | Require an `Origin` header exactly matching the configured demo origin. Missing, literal `null` or different origins return `403 origin_not_allowed` before synthesis. Local `curl`/test clients must supply the matching header. |
+| `GET /v1/health` | Accept requests without `Origin`; no CORS headers are needed for those requests. If `Origin` is present, require an exact match; literal `null` and different values return `403 origin_not_allowed`. |
+| CORS preflight | For `OPTIONS` preflight to `/v1/speech`, require the same matching `Origin` as POST, `Access-Control-Request-Method: POST`, and allow `Content-Type`. Reject missing, `null` or different origins with `403 origin_not_allowed`; preflight does not start synthesis. |
+| CORS response | For the allowed origin, return `Access-Control-Allow-Origin` with that exact value, `Access-Control-Allow-Methods: GET, POST, OPTIONS` and `Access-Control-Allow-Headers: Content-Type` on successful preflight. Actual allowed-origin responses, including errors, expose `X-Request-Id` through `Access-Control-Expose-Headers: X-Request-Id`. Do not grant CORS access to rejected origins; the browser may report a generic network/CORS error rather than expose their JSON error. No wildcard (`*`). |
+
+Record the demo check date, revision, startup commands, actual origin and port observations before marking AC-4 verified. The addresses above are selected configuration, not a claim that the check has passed.
 
 ## 3. Endpoints
 
@@ -31,7 +36,7 @@ Reports readiness so the application can show "service not ready" before the use
 Response `200 application/json`:
 
 ```json
-{ "status": "ready", "voice": "<voice name from SB-69>", "sampleRate": "<sample rate from SB-69>" }
+{ "status": "ready", "voice": "<voice name from SB-69>", "sampleRate": 22050 }
 ```
 
 `status` has three values, so that loading and failure can be told apart:
@@ -42,7 +47,11 @@ Response `200 application/json`:
 | `loading` | Model load in progress | Show "not ready"; the application may check again shortly |
 | `failed` | Model load failed; the service will not become ready without a restart or fix | Show the Turkish error; do not keep retrying; report to the team |
 
-For `loading` and `failed` the body omits `voice` and `sampleRate`; `failed` adds `"error": "model_load_failed"` (a code only, no file paths or exception text). `voice` and `sampleRate` are **not final**: take the real values (candidate `tr_TR-dfki-medium`, 22,050 Hz, mono, 16-bit) from the actual output measured in SB-69 and update this document; they are not confirmed here.
+`sampleRate` is a JSON integer in Hz, not a string. **22050 is illustrative only**, not a verified rate. Confirm the voice name, native sample rate, channel count and bit depth against the actual SB-69 WAV output before recording final values. The candidate `tr_TR-dfki-medium`, 22,050 Hz, mono, 16-bit remains unconfirmed here.
+
+For `loading` and `failed`, omit `voice` and `sampleRate`; `failed` adds `"error": "model_load_failed"` (a code only, no file paths or exception text).
+
+The service may perform one warm-up synthesis using fixed, non-user text after loading the model. Discard the audio without playback or persistence. Keep status `loading` until the warm-up completes; a startup/warm-up failure reports `failed`. Warm-up does not guarantee fast future requests. Startup must not wait indefinitely; its timeout value and recovery behavior require confirmation by the service owner.
 
 ### 3.2 `POST /v1/speech` (AC-1, AC-2)
 
@@ -67,16 +76,16 @@ Success response `200`:
 - Header `Cache-Control: no-store`.
 - Body: the complete WAV file (no streaming in Sprint 6).
 
-### 3.3 `DELETE /v1/speech/{requestId}` — cancel (OPTIONAL, AC-5)
+### 3.3 Processing policy
 
-Optional, best-effort. Implement it only if it is cheap for SB-70; the contract is satisfied without it. If implemented: response `204` whether the request was running, finished or unknown (idempotent). Nothing may depend on this call: the guarantee that stale audio is never played comes from the application (section 5).
+For Sprint 6, synthesis requests are processed sequentially. **No DELETE/cancel endpoint is implemented or required.** Cancellation and stale-audio playback safety remain mandatory in SB-71; aborting an HTTP request does not guarantee interruption of Piper.
 
 ## 4. Errors (AC-3)
 
 All errors use `Content-Type: application/json` and this shape:
 
 ```json
-{ "error": { "code": "text_too_long", "message": "Text exceeds 500 Unicode code points.", "requestId": "b6f1c0e2-..." } }
+{ "error": { "code": "text_too_long", "message": "Text exceeds 500 Unicode code points.", "requestId": "b6f1c0e2-7a34-4c1e-9d1b-2f0a5c8e1a11" } }
 ```
 
 `message` is English for logs; the application shows its own Turkish message per `code`. The response never repeats the submitted text.
@@ -89,41 +98,47 @@ All errors use `Content-Type: application/json` and this shape:
 | 400 | `empty_text` | `text` is empty or whitespace only after trimming |
 | 413 | `text_too_long` | Trimmed text exceeds 500 Unicode code points |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json` |
-| 403 | `origin_not_allowed` | `Origin` does not match the configured origin |
-| 409 | `superseded` | The service knows a newer request (or an optional cancel) replaced this `requestId` before it could answer |
+| 403 | `origin_not_allowed` | Missing/disallowed Origin on speech POST/preflight, or a present disallowed Origin on health GET (section 2) |
+| 409 | `superseded` | Optional best-effort response when the service knows this request was superseded; client safety does not depend on it |
 | 503 | `service_not_ready` | Model is still loading (`/v1/health` reports `loading`) |
 | 503 | `model_load_failed` | Model load failed (`/v1/health` reports `failed`) |
 | 500 | `synthesis_failed` | Engine error while generating audio |
-| 504 | `synthesis_timeout` | Generation exceeded the server limit (section 6) |
+| 504 | `synthesis_timeout` | The total server deadline, including queue waiting and synthesis, expired (section 6) |
 
 Suggested Turkish messages (application side, SB-71): `service_not_ready` → "Ses servisi henüz hazır değil."; `model_load_failed` → "Ses modeli yüklenemedi."; `synthesis_failed` / `synthesis_timeout` → "Ses üretilemedi. Lütfen tekrar deneyin."; `text_too_long` → "Metin çok uzun."; `empty_text` → "Okunacak metin boş."; connection refused → "Ses servisine ulaşılamıyor." These are suggestions for the SB-71 owner.
 
 ## 5. Cancellation and stale-request rule (AC-5)
 
-Rule: **audio belonging to an older or cancelled request must never start playing.**
+**Audio belonging to an older, cancelled or timed-out request must never start playing.** An older synthesis operation may finish internally; its audio must still be discarded.
 
-Wording for the issue: an older synthesis operation may finish internally, but its audio must never be played after cancellation or replacement by a newer request. Whether Piper can actually stop an operation already in progress is **not yet known** and is not required.
+Client (SB-71), mandatory:
 
-Client (SB-71) — the mandatory guarantee:
+1. Keep a unique per-confirmation `currentRequestId` and request-specific abort controller/timer. On a new confirmation, invalidate the old request, stop any playing old audio, release its object URL, clear its timer and abort its fetch before sending the new request.
+2. Before playback, require the response's `X-Request-Id` to match the active, non-cancelled, non-timed-out request. Recheck after asynchronous audio/body preparation and immediately before starting playback; a response-header check alone is insufficient.
+3. Editing, leaving the screen, starting a new capture or pressing cancel invalidates the current request before aborting it. Stop its playing audio and release its object URL.
+4. On A's client timeout, first check whether A is still current. If so, mark A invalid and clear the current id **before** aborting A; stop/release A's audio and show the Turkish timeout message. If B has replaced A, A's old timeout must not clear B, abort B, stop B's audio or overwrite B's UI.
+5. Bind every response, error, timer and cleanup operation to its own request. A late response/error/finally handler for A must not mutate B's state or audio. Clear each request's timer when that request settles. Abort and late-response paths must discard obsolete audio even when cancellation did not stop server-side computation.
 
-1. The application keeps one `currentRequestId`. Every new confirmation generates a new id and replaces it. **When a new confirmation arrives while audio from the previous request is already playing, the application stops that audio immediately** (pause, reset, release the audio object URL) and aborts the previous in-flight `fetch` before sending the new request. Blocking the old response alone is not enough.
-2. Before playing any received audio, the application checks that the response's `X-Request-Id` equals `currentRequestId` and that the request was not cancelled. Otherwise the audio is discarded and never given to the player.
-3. When the user edits the text, leaves the screen, starts a new capture, or presses cancel, the application clears `currentRequestId`, aborts the in-flight `fetch` (AbortController), immediately stops any audio that is already playing, and releases the audio object URL.
-4. Audio that arrives after step 3 is discarded even if the abort did not take effect.
+Service (SB-70):
 
-Service (SB-70) — best effort, not a guarantee:
-
-1. The service may process requests one at a time or in parallel; it is not required to interrupt synthesis already running. A superseded request may finish internally.
-2. The service must not replay or cache audio by request id. If it knows a request was superseded before answering, it may reply `409 superseded` or drop the result.
-3. The optional `DELETE` endpoint may mark an id as cancelled; its effect is only to avoid sending audio.
+- Use one active synthesis operation at a time; later requests may wait.
+- Do not cache or replay audio by request id.
+- A request whose deadline expired while waiting must be removed/skipped and **must never start synthesis later**.
+- The total deadline is defined in section 6. After expiry, return `504 synthesis_timeout` and discard any late result; a running Piper operation may continue internally.
+- **Implementation requirement; Emir's feasibility confirmation pending:** the request-handling layer must remain able to return B's deadline error while an earlier A is still running or stuck. Merely checking a timer after a blocking synthesis returns does not satisfy this requirement.
 
 ## 6. Timing
 
-| Item | Value |
+| Item | Rule |
 | --- | --- |
-| Server synthesis limit | Set from SB-69 measurements on the demo computer **[TO MEASURE]**; on expiry `504 synthesis_timeout` |
-| Client timeout per request | Set from the same measurements and **longer than the server limit by a margin** (so the client can receive the server's error response instead of cutting the request first); on timeout the application aborts and shows the Turkish error |
-| Latency target | **[TO CONFIRM]** measured on the demo computer in SB-69; the contract does not promise a latency |
+| Server deadline | One per-request total deadline measured from server receipt, including queue waiting and synthesis. On expiry return `504 synthesis_timeout`; do not restart the budget when synthesis starts. Numeric value **[TO MEASURE / owner agreement pending]**. |
+| Client timeout | Covers waiting, response transfer and audio preparation. Set longer than the agreed total server deadline by a documented margin. Its timeout handler must enforce section 5, not only abort fetch. Numeric value **[TO MEASURE / owner agreement pending]**. |
+| Warm-up | Permitted before `ready` using fixed non-user text; keep `loading`, discard the generated audio and use a bounded startup wait. Exact startup limit **[TO CONFIRM]**. No first-request latency guarantee. |
+| Latency target | **[TO CONFIRM]** from SB-69 measurements on the demo computer; no latency target is claimed as met here. |
+
+Emir reports that SB-69 measured approximately 2.4 s for the first synthesis and 0.03–0.05 s for subsequent phrases. These are reported measurements, not independently reverified in this revision, and do not establish a safe deadline for every accepted 500-code-point text.
+
+**Known limitation:** an HTTP timeout does not prove Piper stopped internally. If A never finishes, sequential synthesis capacity may remain occupied and later requests may also time out. Manual service restart or another explicitly documented recovery action may be required. Bounded error responses do not imply automatic recovery; Emir must confirm the request-handling requirement above before final agreement.
 
 ## 7. Privacy and logging
 
@@ -133,34 +148,55 @@ Service (SB-70) — best effort, not a guarantee:
 
 ## 8. Test cases the contract must support
 
+These are **21 expected-behavior scenarios, not executed test results**. Implementation and independent verification belong to SB-70/SB-71 and the relevant integration issues.
+
 | # | Case | Expected |
 | --- | --- | --- |
-| 1 | Valid short Turkish text, service ready | `200 audio/wav`; `X-Request-Id` equals the request id |
-| 2 | Text with Turkish characters (ç ğ ı İ ö ş ü) | Passes validation; audio generated when the service is ready; text is not corrupted |
-| 3 | Empty or whitespace-only text | `400 empty_text`; `error.requestId` is the request id |
-| 4 | Text of exactly 500 Unicode code points (including a case with characters outside the BMP, counted as one code point each) | **Passes the length check** (no `text_too_long`). `200 audio/wav` follows only if the service is ready and synthesis finishes within the server time limit; otherwise `503` or `504` |
-| 5 | Text of 501 Unicode code points | `413 text_too_long` |
-| 6 | Invalid JSON body | `400 invalid_request`; `error.requestId` is `null` |
-| 7 | Valid JSON but `requestId` missing or invalid | `400 invalid_request`; `error.requestId` is `null` |
-| 8 | Wrong `Origin` | `403 origin_not_allowed`; `error.requestId` is `null` |
-| 9 | Service started, model still loading | `/v1/health` reports `loading`; `POST` returns `503 service_not_ready` |
-| 10 | Model load failed | `/v1/health` reports `failed`; `POST` returns `503 model_load_failed`; the application shows the Turkish error and does not retry in a loop |
-| 11 | Two requests in quick succession | Only the second request's audio is played by the application |
-| 12 | New confirmation while the previous audio is already playing | The previous audio stops immediately; only the new request's audio plays |
-| 13 | Cancel/edit before the response arrives | No audio plays (application-side check) |
-| 14 | Browser reads `X-Request-Id` from a cross-origin response | Header is readable (`Access-Control-Expose-Headers`) |
-| 15 | Service stopped | The application shows the Turkish "cannot reach service" message and does not use browser speech |
+| 1 | Valid short Turkish text, service ready and allowed Origin | `200 audio/wav`; `X-Request-Id` equals the request id. |
+| 2 | Turkish characters (ç ğ ı İ ö ş ü) | Validation preserves the text; successful synthesis does not corrupt it. |
+| 3 | Empty/whitespace-only text with valid id and Origin | `400 empty_text`; `error.requestId` is the valid request id. |
+| 4 | Exactly 500 Unicode code points, including characters outside the BMP | Passes length validation. Success still depends on readiness and synthesis; length acceptance is not a promise of audio success. |
+| 5 | 501 Unicode code points | `413 text_too_long`. |
+| 6 | Invalid JSON with allowed Origin | `400 invalid_request`; `error.requestId: null`. |
+| 7 | Missing/invalid request id with allowed Origin | `400 invalid_request`; `error.requestId: null`. |
+| 8 | Speech POST with missing, literal `null` or different Origin | `403 origin_not_allowed`, no synthesis; id is null when the body was not read. A browser may expose only a CORS/network failure. |
+| 9 | Model still loading | Health reports `loading`; POST with allowed Origin returns `503 service_not_ready`. |
+| 10 | Model loading/startup failed | Health reports `failed`; POST returns `503 model_load_failed`; no application retry loop. |
+| 11 | Two confirmations in quick succession | Only B is eligible to play; success is still subject to its deadline. |
+| 12 | New confirmation while old audio plays | Old audio stops immediately; only the new active request is eligible to play. |
+| 13 | Cancel/edit during fetch or asynchronous audio preparation | No cancelled audio starts; any playing cancelled audio stops. |
+| 14 | Browser reads a valid speech response header | `X-Request-Id` is readable through the agreed exposed-header policy. |
+| 15 | Service stopped | Turkish unreachable-service message; no browser-speech fallback. |
+| 16 | A times out, B is confirmed, then A completes late | Invalidate A before aborting; A's late audio/error/cleanup cannot play or affect B. |
+| 17 | B is current when A's old timeout callback fires | B's id, fetch, audio and UI remain intact; A's obsolete callback cannot clear B. |
+| 18 | B waits behind A, including A that never finishes | B's total server deadline includes the wait and returns `504` on expiry while A is still running; expired B never starts synthesis later. **Emir's implementation-feasibility confirmation pending.** |
+| 19 | Health GET without Origin, with matching Origin, with literal `null` and with different Origin | First two accepted; missing-Origin case needs no CORS headers. Present disallowed origins return `403`. When ready, `sampleRate` is a JSON integer matching the actual WAV rate once verified. |
+| 20 | Speech OPTIONS preflight | Matching-origin POST preflight with allowed headers succeeds without synthesis; missing/`null`/different Origin fails. |
+| 21 | Startup warm-up, if used | Health remains `loading` until warm-up finishes; its audio is neither played nor persisted; startup failure reports `failed`. |
 
 ## 9. Out of scope
 
-Streaming audio, multiple voices, voice or speed selection, authentication, remote access, persistence, and any browser-speech fallback.
+Streaming audio, multiple voices, voice or speed selection, authentication, remote access, persistence, a DELETE/cancel endpoint, and any browser-speech fallback.
 
 ## 10. Agreement (AC-6)
 
-| Role | Person | Agreement |
-| --- | --- | --- |
-| Piper service owner (SB-70) | Emir | pending |
-| Application connection owner (SB-71) | Yasmin | pending |
-| Integration owner (SB-77) and planned reviewer | Ege | pending |
+Agreement is recorded only after explicit confirmation against the revised PR. Feasibility remarks and a general review do not establish acceptance of unresolved configuration or implementation requirements.
 
-Open items to settle before agreement: real allowed origin and port conflict check (default 8001), final sample rate and voice name (from SB-69), timeout values (from measurements), whether the optional `DELETE` endpoint is implemented. Emir confirms the service side is implementable; Ege reviews the contract.
+| Role | Person | Status | Pending action |
+| --- | --- | --- | --- |
+| Piper service owner (SB-70) | Emir | Pending; initial feasibility remarks received | Confirm the revised sequential/deadline policy, especially bounded error responses while A is stuck, and record agreement. |
+| Application connection owner (SB-71) | Yasmin | Pending final contract agreement | Record agreement against the final revised contract after outstanding values/checks are settled. |
+| Integration owner (SB-77) and planned reviewer | Ege | Pending; changes requested on the earlier revision | Re-review the revised contract and confirm integration agreement. |
+
+Ceren also requested changes on the earlier revision and is requested to re-review. No reviewer approval is claimed by this document.
+
+Selected Sprint 6 decisions: sequential synthesis, no DELETE endpoint, total server deadline including queue waiting, preview origin `http://127.0.0.1:4173`, default Piper port `8001`, and the endpoint-specific Origin policy in section 2.
+
+Outstanding verification/agreement:
+- Check the selected preview origin with the actual login/session flow and verify port 8001 on the demo computer; record date, revision, commands and observations.
+- Confirm the actual SB-69 voice name, sample rate, channel count and bit depth from WAV evidence.
+- Agree numeric total server/client/startup limits from measurements; account for queue waiting and longer accepted text.
+- Obtain Emir's confirmation that deadline errors can be returned independently of a stuck synthesis operation.
+- Record the service and integration owners' final agreement against the resulting PR revision.
+
+These checks remain pending. This revision supplies the contract requirements and proposed deployment configuration; it does not claim a running service, completed integration or measured acceptance results.
