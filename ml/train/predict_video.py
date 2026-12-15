@@ -8,9 +8,23 @@ logistic regression scores.
         --model RUNTIME_MODEL.json --out PRIVATE_DIR [--results-json] [--anonymise]
 
 Needs mediapipe (legacy ``mp.solutions.holistic``), OpenCV and numpy; it does
-not need scikit-learn. ``--out`` receives one ``.npz`` per video (SB-50
-format) and, with ``--results-json``, ``results.json``. It must be a private
-folder outside the repository (or a gitignored one).
+not need scikit-learn.
+
+Output layout: every input gets its own numbered folder, in input order, so
+inputs with the same file name never overwrite each other::
+
+    <out>/video_01/<stem>.npz
+    <out>/video_02/<stem>.npz
+    <out>/results.json          (with --results-json)
+
+Each ``results.json`` entry keeps the mapping: ``index``, ``output_dir``
+(``video_02``) and, without ``--anonymise``, ``input`` (the path as given) and
+``npz`` (relative to ``--out``). A failed video keeps its index and has no
+``npz``. The ``.npz`` files keep the original stem and metadata, so ``--out``
+must be a private folder outside the repository (or a gitignored one), even
+with ``--anonymise``. A run never overwrites an earlier one: if ``--out``
+already holds a ``video_*`` entry or ``results.json``, nothing is written and
+the exit code is 2.
 
 The model is a closed three-class model: it always returns DOKTOR, HASTANE or
 YARDIM and cannot answer "none of these". The printed numbers are scores (softmax
@@ -66,10 +80,74 @@ def warnings_for(r):
     return out
 
 
+def earlier_run(out):
+    """Names in ``out`` that belong to an earlier run (video_* entries, results.json)."""
+    if not out.is_dir():
+        return []
+    return sorted(p.name for p in out.iterdir() if p.name.startswith("video_") or p.name == "results.json")
+
+
+def safe_error(error, given, anonymise):
+    """With --anonymise, hide an error message that names the input."""
+    if not anonymise or not error:
+        return error
+    video = Path(given)
+    tokens = {given, str(video.resolve()), video.name, video.stem}
+    if any(t and t.lower() in error.lower() for t in tokens):
+        return "details hidden by --anonymise (the message contains the input name or path)"
+    return error
+
+
+def process_one(i, given, out, model, labels, versions, anonymise):
+    """Extract and score input number ``i`` into ``<out>/video_<i>/``. Returns its result entry."""
+    video = Path(given)
+    sub = f"video_{i:02d}"
+    entry = {"index": i, "video": sub if anonymise else video.name, "output_dir": sub, "status": "failed"}
+    if not anonymise:
+        entry["input"] = given
+    vdir = out / sub
+    vdir.mkdir()
+    r = el.process_video(video, vdir, el.sample_id_from_filename(video.name), None, None, versions)
+    if r["status"] != "ok":
+        entry["error"] = safe_error(r.get("error"), given, anonymise)
+        return entry
+    try:
+        entry.update(score_npz(model, vdir / f"{video.stem}.npz"), status="ok")
+    except Exception as exc:  # unreadable or invalid extraction
+        entry["error"] = safe_error(f"{type(exc).__name__}: {exc}", given, anonymise)
+        return entry
+    if not anonymise:
+        entry["npz"] = f"{sub}/{video.stem}.npz"
+    entry["predicted_class"] = model["classes"][entry["predicted_index"]]
+    entry["predicted_label"] = labels[entry["predicted_index"]]
+    entry["warnings"] = warnings_for(entry)
+    return entry
+
+
+def print_entry(entry, total, labels):
+    print(f"\n[{entry['index']}/{total}] {entry['video']}: {entry['status']}  "
+          f"(output folder {entry['output_dir']})")
+    if entry["status"] != "ok":
+        print(f"  error: {entry['error']}")
+        return
+    print(f"  frames: {entry['frames']}  pose in {entry['pose_pct']:.1f}% of frames, "
+          f"at least one hand in {entry['hand_pct']:.1f}%")
+    print("  scores: " + ", ".join(f"{lab}={s:.4f}" for lab, s in zip(labels, entry["scores"])))
+    print(f"  predicted: {entry['predicted_label']} ({entry['predicted_class']})")
+    for w in entry["warnings"]:
+        print(f"  WARNING: {w}")
+
+
 def run(a):
     out = Path(a.out)
     if tb.inside_repo_unignored(out):
         print(f"refusing to write to {out}: inside the repository and not gitignored", file=sys.stderr)
+        return 2
+    found = earlier_run(out)
+    if found:
+        shown = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
+        print(f"refusing to write to {out}: it already holds an earlier run ({shown}). "
+              "Nothing was written; choose a new --out.", file=sys.stderr)
         return 2
     model, labels = load_model(a.model)
     try:
@@ -83,33 +161,10 @@ def run(a):
           f"numpy {versions.get('numpy')}  python {versions.get('python')}")
 
     results = []
-    for i, video in enumerate(a.videos, start=1):
-        video = Path(video)
-        name = f"video_{i:02d}" if a.anonymise else video.name
-        entry = {"video": name, "status": "failed"}
-        r = el.process_video(video, out, el.sample_id_from_filename(video.name), None, None, versions)
-        if r["status"] != "ok":
-            entry["error"] = r.get("error")
-        else:
-            try:
-                entry.update(score_npz(model, out / f"{video.stem}.npz"), status="ok")
-            except Exception as exc:  # unreadable or invalid extraction
-                entry["error"] = f"{type(exc).__name__}: {exc}"
+    for i, given in enumerate(a.videos, start=1):
+        entry = process_one(i, given, out, model, labels, versions, a.anonymise)
         results.append(entry)
-
-        print(f"\n[{i}/{len(a.videos)}] {name}: {entry['status']}")
-        if entry["status"] != "ok":
-            print(f"  error: {entry['error']}")
-            continue
-        print(f"  frames: {entry['frames']}  pose in {entry['pose_pct']:.1f}% of frames, "
-              f"at least one hand in {entry['hand_pct']:.1f}%")
-        print("  scores: " + ", ".join(f"{lab}={s:.4f}" for lab, s in zip(labels, entry["scores"])))
-        entry["predicted_class"] = model["classes"][entry["predicted_index"]]
-        entry["predicted_label"] = labels[entry["predicted_index"]]
-        print(f"  predicted: {entry['predicted_label']} ({entry['predicted_class']})")
-        for w in warnings_for(entry):
-            print(f"  WARNING: {w}")
-        entry["warnings"] = warnings_for(entry)
+        print_entry(entry, len(a.videos), labels)
 
     failed = sum(1 for e in results if e["status"] != "ok")
     print(f"\n{len(results) - failed} ok, {failed} failed")
@@ -127,7 +182,9 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--videos", required=True, nargs="+", help="video file(s)")
     p.add_argument("--model", required=True, help="runtime model JSON (or SB-64 model.json)")
-    p.add_argument("--out", required=True, help="private folder for the .npz files and results.json")
+    p.add_argument("--out", required=True,
+                   help="new private folder: one video_NN/<stem>.npz per input and results.json; "
+                        "refused if it already holds video_* or results.json")
     p.add_argument("--results-json", action="store_true", help="also write <out>/results.json")
     p.add_argument("--anonymise", action="store_true",
                    help="print video_01, video_02, ... instead of file names (also in results.json)")

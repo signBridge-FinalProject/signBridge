@@ -156,7 +156,24 @@ def test_verify_baseline_prints_aggregates_only(trained, capsys):
     assert rc == 0
     assert "correct: 9/9" in text and "same predicted class 9/9" in text and "within rounding" in text
     assert "distinct training signers 6, distinct validation signers 3, shared signers 0, shared sample IDs 0" in text
+    assert "train/validation separation: no shared signers, no shared sample IDs" in text
     assert not ID_TOKEN.search(text)
+
+
+@pytest.mark.parametrize("extra_ids, shared", [
+    (["signer81_sample99999"], "1 shared signers, 0 shared sample IDs"),        # signer overlap only
+    (["signer80_sample520", "signer82_sample77777"], "2 shared signers, 1 shared sample IDs"),  # + a sample
+])
+def test_verify_baseline_fails_on_overlap(trained, tmp_path, capsys, extra_ids, shared):
+    source = json.loads((trained / "sb64" / "model.json").read_text())
+    source["train_sample_ids"] = sorted(source["train_sample_ids"] + extra_ids)
+    overlapping = tmp_path / "overlap.json"
+    overlapping.write_text(json.dumps(source))
+    rc = ho.main(["verify-baseline", "--model", str(trained / "sb64" / "model.json"),
+                  "--val-dir", str(trained / "val"), "--source-model", str(overlapping)])
+    text = capsys.readouterr().out
+    assert rc == 1
+    assert f"FAILED: training and validation overlap ({shared})" in text
 
 
 def test_signer_counts_with_overlap():

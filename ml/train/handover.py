@@ -294,6 +294,12 @@ def cmd_verify_baseline(a):
         print(f"distinct training signers {s['train_signers']}, distinct validation signers {s['val_signers']}, "
               f"shared signers {s['shared_signers']}, shared sample IDs {s['shared_sample_ids']}, "
               f"IDs without a signer number {s['unparsed_ids']}")
+        if s["shared_signers"] or s["shared_sample_ids"]:
+            print(f"FAILED: training and validation overlap ({s['shared_signers']} shared signers, "
+                  f"{s['shared_sample_ids']} shared sample IDs)")
+            rc = 1
+        else:
+            print("train/validation separation: no shared signers, no shared sample IDs")
     return rc
 
 

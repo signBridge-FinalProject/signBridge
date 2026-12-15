@@ -30,12 +30,21 @@ def model(tmp_path_factory):
     return root / "m" / "model.json"
 
 
+CLASS_BY_FOLDER = {"p1": 52, "p2": 83, "p3": 211}  # different data for same-named inputs
+
+
 def fake_process_video(video_path, out_dir, sample_id, class_id, split, versions):
-    """Mock of extract_landmarks.process_video: 'bad*' fails, 'empty*' detects nothing."""
+    """Mock of extract_landmarks.process_video.
+
+    'bad*' fails with an error that contains its path, 'empty*' detects nothing.
+    Other clips follow the class of their parent folder (p1/p2/p3), so two inputs
+    with the same file name in different folders give different landmarks.
+    """
     name = Path(video_path).name
     if name.startswith("bad"):
-        return {"video": name, "status": "failed", "error": "could not open video"}
-    kp, mask = fake_clip(211, 7, frames=30)
+        return {"video": name, "status": "failed", "error": f"could not open video {video_path}"}
+    cls = CLASS_BY_FOLDER.get(Path(video_path).parent.name, 211)
+    kp, mask = fake_clip(cls, 7 + cls, frames=30)
     if name.startswith("empty"):
         kp[:] = 0
         mask[:] = 0
@@ -75,6 +84,95 @@ def test_warns_when_nothing_detected(model, tmp_path, mocked, capsys):
     assert pv.main(["--videos", "empty.mp4", "--model", str(model), "--out", str(tmp_path / "o")]) == 0
     text = capsys.readouterr().out
     assert "WARNING: pose was never detected" in text and "WARNING: no hand was detected" in text
+
+
+def rescore(model, npz):
+    return [float(s) for s in tb.predict_proba(json.loads(Path(model).read_text()),
+                                                tb.clip_features(*tb.load_clip(npz)[:2])[None, :])[0]]
+
+
+def test_same_stem_in_two_folders_keeps_both_outputs(model, tmp_path, mocked):
+    """Regression (PR #73 review): p1/1.mp4 and p2/1.mp4 must not share one .npz."""
+    out = tmp_path / "out"
+    rc = pv.main(["--videos", str(tmp_path / "p1" / "1.mp4"), str(tmp_path / "p2" / "1.mp4"),
+                  "--model", str(model), "--out", str(out), "--results-json"])
+    assert rc == 0
+    assert len(list(out.rglob("*.npz"))) == 2
+    doc = json.loads((out / "results.json").read_text())
+    assert [v["predicted_class"] for v in doc["videos"]] == [52, 83]
+    for v in doc["videos"]:
+        assert v["scores"] == rescore(model, out / v["npz"])
+
+
+def test_stems_that_differ_only_in_case(model, tmp_path, mocked):
+    out = tmp_path / "out"
+    rc = pv.main(["--videos", str(tmp_path / "p1" / "A.mp4"), str(tmp_path / "p2" / "a.mp4"),
+                  "--model", str(model), "--out", str(out), "--results-json"])
+    assert rc == 0
+    assert len(list(out.rglob("*.npz"))) == 2
+    doc = json.loads((out / "results.json").read_text())
+    assert [v["npz"] for v in doc["videos"]] == ["video_01/A.npz", "video_02/a.npz"]
+    assert [v["predicted_class"] for v in doc["videos"]] == [52, 83]
+    for v in doc["videos"]:
+        assert v["scores"] == rescore(model, out / v["npz"])
+
+
+def test_failed_video_between_same_names_keeps_mapping(model, tmp_path, mocked, capsys):
+    out = tmp_path / "out"
+    inputs = [str(tmp_path / "p1" / "1.mp4"), str(tmp_path / "x" / "bad.mp4"), str(tmp_path / "p2" / "1.mp4")]
+    rc = pv.main(["--videos", *inputs, "--model", str(model), "--out", str(out), "--results-json"])
+    assert rc == 1
+    assert "(output folder video_02)" in capsys.readouterr().out
+    v = json.loads((out / "results.json").read_text())["videos"]
+    assert [e["index"] for e in v] == [1, 2, 3]
+    assert [e["output_dir"] for e in v] == ["video_01", "video_02", "video_03"]
+    assert [e["input"] for e in v] == inputs
+    assert [e["status"] for e in v] == ["ok", "failed", "ok"]
+    assert "npz" not in v[1]
+    assert [v[0]["npz"], v[2]["npz"]] == ["video_01/1.npz", "video_03/1.npz"]
+    assert [v[0]["predicted_class"], v[2]["predicted_class"]] == [52, 83]
+    for e in (v[0], v[2]):
+        assert e["scores"] == rescore(model, out / e["npz"])
+
+
+def snapshot(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def test_second_run_with_same_out_changes_nothing(model, tmp_path, mocked, capsys):
+    out = tmp_path / "out"
+    args = ["--videos", str(tmp_path / "p1" / "1.mp4"), "--model", str(model), "--out", str(out), "--results-json"]
+    assert pv.main(args) == 0
+    before = snapshot(out)
+    capsys.readouterr()
+    assert pv.main(args[:2] + [str(tmp_path / "p2" / "1.mp4")] + args[2:]) == 2
+    assert "earlier run" in capsys.readouterr().err
+    assert snapshot(out) == before
+
+    other = tmp_path / "other"  # unrelated files in --out are fine
+    other.mkdir()
+    (other / "notes.txt").write_text("kept")
+    assert pv.main(args[:5] + [str(other)]) == 0
+    assert (other / "notes.txt").read_text() == "kept"
+    assert (other / "video_01" / "1.npz").is_file()
+
+
+def test_anonymise_hides_names_and_paths(model, tmp_path, mocked, capsys):
+    out = tmp_path / "out"
+    inputs = [tmp_path / "p1" / "secretname.mp4", tmp_path / "bx" / "badsecret.mp4", tmp_path / "p2" / "secretname.mp4"]
+    rc = pv.main(["--videos", *map(str, inputs), "--model", str(model), "--out", str(out),
+                  "--anonymise", "--results-json"])
+    captured = capsys.readouterr()
+    text = captured.out + captured.err + (out / "results.json").read_text()
+    assert rc == 1
+    for token in ("secretname", "badsecret", str(inputs[0].parent), str(inputs[1].parent)):
+        assert token not in text
+    v = json.loads((out / "results.json").read_text())["videos"]
+    assert [e["video"] for e in v] == ["video_01", "video_02", "video_03"]
+    assert all("input" not in e and "npz" not in e for e in v)
+    assert "hidden by --anonymise" in v[1]["error"]
+    assert [v[0]["predicted_class"], v[2]["predicted_class"]] == [52, 83]
+    assert len(list(out.rglob("*.npz"))) == 2  # files on disk keep their stem: --out stays private
 
 
 def test_missing_mediapipe_is_reported(model, tmp_path, monkeypatch, capsys):

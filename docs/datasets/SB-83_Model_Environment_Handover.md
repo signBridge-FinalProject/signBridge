@@ -26,7 +26,7 @@ Not included: the landmark-to-feature contract and 543/553 mapping (SB-72), brow
 | `ml/train/predict_video.py` | Video(s) → landmarks → features → scores (SB-75) |
 | `ml/eval/check_tasks_setup.py` | Tasks HolisticLandmarker setup check (SB-76); prints counts only |
 | `ml/train/train_baseline.py` | `predict` accepts a model without training IDs (minimal change) |
-| `ml/train/tests/test_handover.py`, `test_predict_video.py` | 17 tests on fabricated data, no mediapipe |
+| `ml/train/tests/test_handover.py`, `test_predict_video.py` | 24 tests on fabricated data, no mediapipe (17 in the first commit, 7 added after the PR #73 review) |
 | `ml/requirements-test.txt` | Test environment |
 | `ml/eval/requirements-legacy-fallback.txt` | mediapipe 0.10.21 fallback |
 | `ml/eval/requirements-tasks.txt` | mediapipe 1.3.0 Tasks environment |
@@ -126,7 +126,21 @@ python ml/train/predict_video.py --videos VIDEO1.mp4 VIDEO2.mp4 \
     --out <private>/sb75-out --results-json
 ```
 
-Per video it prints status, frames, the percentage of frames with pose and with at least one hand, the three scores and the predicted label. It warns if pose or both hands were never detected. A failed video is reported, the rest still run, and the exit code is then 1. `--anonymise` prints `video_01`, `video_02`, … instead of file names.
+Per video it prints status, frames, the percentage of frames with pose and with at least one hand, the three scores, the predicted label and its output folder. It warns if pose or both hands were never detected. A failed video is reported, the rest still run, and the exit code is then 1.
+
+Output layout: each input gets its own numbered folder, in input order, so inputs with the same file name (for example `p1/1.mp4` and `p2/1.mp4`) never overwrite each other:
+
+```text
+<out>/video_01/<stem>.npz
+<out>/video_02/<stem>.npz
+<out>/results.json        (with --results-json)
+```
+
+Each `results.json` entry keeps the mapping: `index`, `output_dir` (for example `video_02`) and, without `--anonymise`, `input` (the path as given) and `npz` (relative to `--out`). `video` is the file name, or `video_NN` with `--anonymise`. A failed video keeps its index and folder, has status `failed` and no `npz`.
+
+`--anonymise` prints `video_01`, `video_02`, … instead of file names. Neither the console nor `results.json` then contains an input path, file name or stem; an error message that names the input is replaced by a generic text. The `.npz` files on disk still have the original stem and metadata, so the output folder stays private.
+
+A run never overwrites an earlier one. If `--out` already holds a `video_*` entry or `results.json`, the script prints a message, writes nothing and exits with code 2; choose a new `--out`. Other files in `--out` are left alone.
 
 **SB-76 setup check** (Tasks environment). Get the model with `npm run fetch-model` in `benchmark/browser-landmarks` or with curl from the URL in `scripts/fetch-model.mjs`:
 
@@ -164,6 +178,8 @@ The secondary model (Experiment A, `sb64-subset120-v1`, SHA-256 `96a52516b2b4eab
 The header has schema, model version, runtime model SHA-256, class order, labels, the vector layout and the dtype note. The layout is 16 steps × 98: 12 arm (pose 11–16, x then y), 42 left hand, 42 right hand, 2 presence flags, time-major. Each case stores `features` (1,568), `scaled`, `logits`, `scores`, `predicted_class`, `source` (`validation-derived` or `fabricated`) and, for real cases, `true_class`. Real cases are chosen by a fixed rule: per class in stored order, sorted by sample ID, the first two. No sample ID or file name is in the file.
 
 Features are float32 (as `clip_features` returns them). Each is written as the exact decimal of that float32 and converted to float64 before scaling. All other values are float64. Checked with Node v24.14.0: all 14,112 feature values parse to the same numbers (`Math.fround(x) === x`). A plain JavaScript float64 recomputation gives maximum differences of 0 (scaled), 3.6e-15 (logits) and 2.2e-16 (scores), with the same class in 9/9 cases.
+
+**Handover confirmation.** Recipient: Kutay. Channel: private. Kutay confirmed receipt and both SHA-256 values. The files themselves are not attached to GitHub, Jira or Confluence.
 
 **Suggested tolerance:** an absolute difference of 1e-9 on logits and scores, and an identical predicted class. Reason: float64 differences from summation order were about 1e-15 here, so 1e-9 leaves a wide margin. At the same time it is far below the 4-decimal display and would catch any wrong coefficient, scaler or class order. The final choice belongs to SB-74.
 
@@ -206,6 +222,41 @@ Top scores were 0.9990–1.0000 in both environments. These clips are validation
 
 **Tasks setup check** (Tasks environment, one of the same videos): the model SHA-256 matches SB-57 (`e2dab611…c3f8`, 13,683,609 bytes). mediapipe 1.3.0 has no `mp.solutions`. In VIDEO mode with strictly increasing timestamps, all 47 frames were processed. Per detection: pose 33, face 478, left hand 21, right hand 21 landmarks (553 in total). Groups were found in 47, 47, 44 and 47 frames respectively. In the Python package each group is a flat list of landmarks, and an empty list means not detected. The JavaScript result nests each group in an outer list. This is a setup check only; extraction equivalence is SB-76's work.
 
+### 7.1 After the PR #73 review
+
+Review finding (reproduced): with the code of `227c877`, two inputs with the same file name in different folders wrote to the same `<stem>.npz`. The run exited with 0 and only one `.npz` remained. The fix gives every input its own `video_NN` folder (section 4).
+
+All runs in this subsection: 15 December 2026, branch `SB-83`, uncommitted working tree on top of `227c877`, same machine and environments as above.
+
+**Tests** (test environment):
+
+| Command | Result |
+|---|---|
+| `pytest ml/eval/tests` | 176 passed |
+| `pytest ml/train/tests` | 33 passed (26 before; 5 new `predict_video` tests, 2 new `verify-baseline` cases) |
+| `pytest ml/data` | 20 passed |
+| `backend/db`: `python -m unittest discover -s tests` | 53 tests OK |
+
+The new `predict_video` tests use a mocked extractor that gives different landmarks to same-named inputs. They cover these cases:
+
+- the same stem in two folders
+- stems that differ only in case
+- a failed video between two same-named videos
+- a second run into the same `--out`, after which all existing files are byte-identical
+- `--anonymise` with duplicate names and a failed video whose error names its path
+
+Each test that writes `.npz` files checks that the scores of each entry are recomputed exactly from the `.npz` that entry lists. The same-stem test fails on the code of `227c877` (1 `.npz` instead of 2). When the fix was broken on purpose (every video written to the same folder), 4 tests failed. After the code was restored, all 33 passed.
+
+`verify-baseline --source-model` now exits with 1 and prints a `FAILED: training and validation overlap` line if any signer or sample ID is shared. It is tested with fabricated overlapping IDs.
+
+**Real runs:**
+
+- `verify-baseline` for both models: unchanged. Experiment B 58/58, Experiment A 57/58, same class as `predictions.csv` 58/58, 0 shared signers and 0 shared sample IDs. Both exited with 0.
+- The model and the vectors were not re-exported. Their SHA-256 values are still those in sections 5 and 6.
+- `predict_video.py --anonymise` on the three validation videos, new output folders, rebuilt 0.10.9 and 0.10.21: 3/3 ok and the correct class in both, scores as in the table above. Exit code 0.
+- Collision check: two different validation videos (DOKTOR and YARDIM) were copied under the same file name into two folders and run in one command, in both legacy environments. Exit code 0, two `.npz` files, predicted DOKTOR and YARDIM. Each entry's scores were recomputed exactly from its own `.npz` in the same environment; compared with the other `.npz`, the maximum difference was 1.00.
+- A second run into an existing output folder: refused with exit code 2, nothing written.
+
 ## 8. Train/validation separation
 
 Recomputed here from the source `model.json` files and the 58 validation `.npz` files:
@@ -225,7 +276,7 @@ Signer numbers are parsed from the AUTSL sample IDs (`signerX_sampleY`). SB-46 r
 
 - The runtime model, the parity vectors, the `.npz` files, the videos, `model.json`, `predictions.csv` and `metrics.json` stay outside Git, Jira and Confluence. The handover package is sent privately to the reviewer.
 - The supplied `metrics.json` files contain an unredacted command line from before the path redaction was merged. They are not copied anywhere.
-- All three scripts refuse to write inside the repository unless the path is gitignored. Their output to the terminal is aggregates only. `predict_video.py --anonymise` hides file names.
+- All three scripts refuse to write inside the repository unless the path is gitignored. Their output to the terminal is aggregates only. `predict_video.py --anonymise` keeps input paths, file names and stems out of the console and `results.json`, including error messages. The `.npz` files it writes still carry the original stem and metadata, so its output folder is private. It never overwrites an earlier run.
 - The handover folder was searched for `signer`, `sample` + digits, `_color`, user names, `/Users/` and `C:\`: 0 hits.
 - The cached 0.10.9 wheel and its SHA-256 list are kept privately.
 
@@ -244,7 +295,7 @@ Signer numbers are parsed from the AUTSL sample IDs (`signerX_sampleY`). SB-46 r
 |---|---|---|
 | AC-1 Python 3.11 requirements; MediaPipe-independent tests run separately; compare with the recorded baseline | Done, for review | Sections 2, 4, 7 |
 | AC-2 Model/scaler coefficients as JSON with version and checksum; no dataset files | Done, for review | Section 5 |
-| AC-3 Private example input/output vectors for SB-74 | Prepared; private delivery to the reviewer pending | Section 6 |
+| AC-3 Private example input/output vectors for SB-74 | Done: delivered privately to Kutay. Kutay confirmed receipt and both SHA-256 values. | Section 6 |
 | AC-4 Preserve the original training environment; separate pinned legacy/Tasks environments | Done with a caveat: originals untouched (Windows) and repo-root `.venv` not modified but not runnable (iCloud); separate environments created | Sections 2, 3 |
 | AC-5 Video → landmarks → features → LR command for SB-75; both extractor setups for SB-76 | Done on macOS (3 clips, legacy 0.10.9 rebuilt and 0.10.21; Tasks 1.3.0 setup check); not run on Windows | Sections 3, 7 |
 | AC-6 Train/validation and signer separation evidence; model/vectors private; no training IDs in the runtime model | Done, for review | Sections 5, 8, 9 |
