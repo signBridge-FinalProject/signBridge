@@ -23,7 +23,7 @@ Scope: the interface between the SignBridge-TR browser application and the small
 | `POST /v1/speech` | Require an `Origin` header exactly matching the configured demo origin. Missing, literal `null` or different origins return `403 origin_not_allowed` before synthesis. Local `curl`/test clients must supply the matching header. |
 | `GET /v1/health` | Accept requests without `Origin`; no CORS headers are needed for those requests. If `Origin` is present, require an exact match; literal `null` and different values return `403 origin_not_allowed`. |
 | CORS preflight | For `OPTIONS` preflight to `/v1/speech`, require the same matching `Origin` as POST, `Access-Control-Request-Method: POST`, and allow `Content-Type`. Reject missing, `null` or different origins with `403 origin_not_allowed`; preflight does not start synthesis. |
-| CORS response | For the allowed origin, return `Access-Control-Allow-Origin` with that exact value, `Access-Control-Allow-Methods: GET, POST, OPTIONS` and `Access-Control-Allow-Headers: Content-Type` on successful preflight. Actual allowed-origin responses, including errors, expose `X-Request-Id` through `Access-Control-Expose-Headers: X-Request-Id`. Do not grant CORS access to rejected origins; the browser may report a generic network/CORS error rather than expose their JSON error. No wildcard (`*`). |
+| CORS response | For the allowed origin, return `Access-Control-Allow-Methods: GET, POST, OPTIONS` and `Access-Control-Allow-Headers: Content-Type` on successful preflight, together with `Access-Control-Allow-Origin` with that exact value. Every actual `GET /v1/health` and `POST /v1/speech` response to a request from the allowed origin, including every error response, also carries `Access-Control-Allow-Origin` with that exact value, so the browser can read both WAV and JSON error bodies. Actual allowed-origin responses, including errors, expose `X-Request-Id` through `Access-Control-Expose-Headers: X-Request-Id`. Do not grant CORS access to rejected origins; the browser may report a generic network/CORS error rather than expose their JSON error. No wildcard (`*`). |
 
 The addresses above are selected configuration. AC-4 is not marked verified: the service-side checks below remain pending.
 
@@ -37,8 +37,9 @@ Revision `15637c2`, Turkey Standard Time, one demo computer. Details and the ful
 | Build | `npm run build` succeeded from checkout `15637c2` immediately before serving. No independent served-artifact verification was performed. |
 | Preview at `http://127.0.0.1:4173` | Started with `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`; HTTP 200. |
 | Sign-in and reload | **Manual check by the user** in their own Chrome at exactly this origin: sign-in succeeded, and after a reload (Ctrl+R) the home page and the "Çıkış yap" button were still shown. Reported by the user, not independently observed. Complete for sign-in and reload persistence only. |
+| Log-out | **Manual observation by the user** (15 December 2026): pressing the log-out button returned the browser to the `/giris` page. Reported by the user, not independently observed. |
 
-Not checked: a protected route other than the home page, the log-out action, the real Piper service (not started), numeric timeouts and WAV properties. Actual Piper startup and service-side `Origin` enforcement remain pending under SB-70.
+Not checked: a protected route other than the home page, the real Piper service (not started), numeric timeouts and WAV properties. Actual Piper startup and service-side `Origin` enforcement remain pending under SB-70.
 
 ## 3. Endpoints
 
@@ -178,7 +179,7 @@ These are **21 expected-behavior scenarios, not executed test results**. Impleme
 | 11 | Two confirmations in quick succession | Only B is eligible to play; success is still subject to its deadline. |
 | 12 | New confirmation while old audio plays | Old audio stops immediately; only the new active request is eligible to play. |
 | 13 | Cancel/edit during fetch or asynchronous audio preparation | No cancelled audio starts; any playing cancelled audio stops. |
-| 14 | Browser reads a valid speech response header | `X-Request-Id` is readable through the agreed exposed-header policy. |
+| 14 | Browser (allowed origin) reads a cross-origin speech response, both a successful WAV and a JSON error response | Each response carries the exact `Access-Control-Allow-Origin`; the browser can read the WAV body or the JSON error body, and `X-Request-Id` is readable through the agreed exposed-header policy (when the header is present). |
 | 15 | Service stopped | Turkish unreachable-service message; no browser-speech fallback. |
 | 16 | A times out, B is confirmed, then A completes late | Invalidate A before aborting; A's late audio/error/cleanup cannot play or affect B. |
 | 17 | B is current when A's old timeout callback fires | B's id, fetch, audio and UI remain intact; A's obsolete callback cannot clear B. |
