@@ -16,16 +16,29 @@ Scope: the interface between the SignBridge-TR browser application and the small
 | Item | Value |
 | --- | --- |
 | Bind address | `127.0.0.1` only (never `0.0.0.0`). |
-| Piper port | Default `8001`, configurable by environment variable. **Demo-computer availability check pending:** run the application, its existing session middleware and Piper together and record the actual listening ports. A repository port search is not machine-level verification. |
+| Piper port | Default `8001`, configurable by environment variable. **Demo-computer check partly done:** no listener was found on TCP 8001 at the recorded check time (section 2.1). This does not show that Piper can run there. Running the application, its existing session middleware and the real Piper together remains pending under SB-70. |
 | Base path | `/v1`. |
-| Demo application origin | Selected configuration: **`http://127.0.0.1:4173`** (production preview), with no trailing slash. Open the demo using exactly this address, not `localhost`. **Verification pending:** confirm this origin works with the existing login/session flow and Piper on the demo computer. Do not silently substitute another port or host. |
+| Demo application origin | Selected configuration: **`http://127.0.0.1:4173`** (production preview), with no trailing slash. Open the demo using exactly this address, not `localhost`. The application side was checked at this origin for sign-in and reload persistence (section 2.1). **Pending:** the same origin with the real Piper service. Do not silently substitute another port or host. |
 | Credentials | No cookies or authorization headers are sent to Piper. Origin validation is a browser-access policy, not authentication of a person or a local program. |
 | `POST /v1/speech` | Require an `Origin` header exactly matching the configured demo origin. Missing, literal `null` or different origins return `403 origin_not_allowed` before synthesis. Local `curl`/test clients must supply the matching header. |
 | `GET /v1/health` | Accept requests without `Origin`; no CORS headers are needed for those requests. If `Origin` is present, require an exact match; literal `null` and different values return `403 origin_not_allowed`. |
 | CORS preflight | For `OPTIONS` preflight to `/v1/speech`, require the same matching `Origin` as POST, `Access-Control-Request-Method: POST`, and allow `Content-Type`. Reject missing, `null` or different origins with `403 origin_not_allowed`; preflight does not start synthesis. |
 | CORS response | For the allowed origin, return `Access-Control-Allow-Origin` with that exact value, `Access-Control-Allow-Methods: GET, POST, OPTIONS` and `Access-Control-Allow-Headers: Content-Type` on successful preflight. Actual allowed-origin responses, including errors, expose `X-Request-Id` through `Access-Control-Expose-Headers: X-Request-Id`. Do not grant CORS access to rejected origins; the browser may report a generic network/CORS error rather than expose their JSON error. No wildcard (`*`). |
 
-Record the demo check date, revision, startup commands, actual origin and port observations before marking AC-4 verified. The addresses above are selected configuration, not a claim that the check has passed.
+The addresses above are selected configuration. AC-4 is not marked verified: the service-side checks below remain pending.
+
+### 2.1 Demo-computer check record (15 December 2026)
+
+Revision `15637c2`, Turkey Standard Time, one demo computer. Details and the full note are in [the PR comment of 15 December 2026](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7747325162).
+
+| Check | Observed result |
+| --- | --- |
+| TCP 8001 | No listener was found at the recorded check time (22:09). This is not evidence that Piper can run there. |
+| Build | `npm run build` succeeded from checkout `15637c2` immediately before serving. No independent served-artifact verification was performed. |
+| Preview at `http://127.0.0.1:4173` | Started with `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`; HTTP 200. |
+| Sign-in and reload | **Manual check by the user** in their own Chrome at exactly this origin: sign-in succeeded, and after a reload (Ctrl+R) the home page and the "Çıkış yap" button were still shown. Reported by the user, not independently observed. Complete for sign-in and reload persistence only. |
+
+Not checked: a protected route other than the home page, the log-out action, the real Piper service (not started), numeric timeouts and WAV properties. Actual Piper startup and service-side `Origin` enforcement remain pending under SB-70.
 
 ## 3. Endpoints
 
@@ -125,7 +138,7 @@ Service (SB-70):
 - Do not cache or replay audio by request id.
 - A request whose deadline expired while waiting must be removed/skipped and **must never start synthesis later**.
 - The total deadline is defined in section 6. After expiry, return `504 synthesis_timeout` and discard any late result; a running Piper operation may continue internally.
-- **Implementation requirement; Emir's feasibility confirmation pending:** the request-handling layer must remain able to return B's deadline error while an earlier A is still running or stuck. Merely checking a timer after a blocking synthesis returns does not satisfy this requirement.
+- **Implementation requirement; Emir confirmed it can be implemented** ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7746135777)); the real implementation and tests belong to SB-70. The request-handling layer must remain able to return B's deadline error while an earlier A is still running or stuck. Merely checking a timer after a blocking synthesis returns does not satisfy this requirement.
 
 ## 6. Timing
 
@@ -138,7 +151,7 @@ Service (SB-70):
 
 Emir reports that SB-69 measured approximately 2.4 s for the first synthesis and 0.03–0.05 s for subsequent phrases. These are reported measurements, not independently reverified in this revision, and do not establish a safe deadline for every accepted 500-code-point text.
 
-**Known limitation:** an HTTP timeout does not prove Piper stopped internally. If A never finishes, sequential synthesis capacity may remain occupied and later requests may also time out. Manual service restart or another explicitly documented recovery action may be required. Bounded error responses do not imply automatic recovery; Emir must confirm the request-handling requirement above before final agreement.
+**Known limitation:** an HTTP timeout does not prove Piper stopped internally. If A never finishes, sequential synthesis capacity may remain occupied and later requests may also time out. Manual service restart or another explicitly documented recovery action may be required. Bounded error responses do not imply automatic recovery. Emir accepted this limitation in his comment of 15 December 2026.
 
 ## 7. Privacy and logging
 
@@ -169,7 +182,7 @@ These are **21 expected-behavior scenarios, not executed test results**. Impleme
 | 15 | Service stopped | Turkish unreachable-service message; no browser-speech fallback. |
 | 16 | A times out, B is confirmed, then A completes late | Invalidate A before aborting; A's late audio/error/cleanup cannot play or affect B. |
 | 17 | B is current when A's old timeout callback fires | B's id, fetch, audio and UI remain intact; A's obsolete callback cannot clear B. |
-| 18 | B waits behind A, including A that never finishes | B's total server deadline includes the wait and returns `504` on expiry while A is still running; expired B never starts synthesis later. **Emir's implementation-feasibility confirmation pending.** |
+| 18 | B waits behind A, including A that never finishes | B's total server deadline includes the wait and returns `504` on expiry while A is still running; expired B never starts synthesis later. Emir confirmed feasibility; the real implementation and tests remain for SB-70. |
 | 19 | Health GET without Origin, with matching Origin, with literal `null` and with different Origin | First two accepted; missing-Origin case needs no CORS headers. Present disallowed origins return `403`. When ready, `sampleRate` is a JSON integer matching the actual WAV rate once verified. |
 | 20 | Speech OPTIONS preflight | Matching-origin POST preflight with allowed headers succeeds without synthesis; missing/`null`/different Origin fails. |
 | 21 | Startup warm-up, if used | Health remains `loading` until warm-up finishes; its audio is neither played nor persisted; startup failure reports `failed`. |
@@ -184,8 +197,8 @@ Agreement is recorded only after explicit confirmation against the revised PR. F
 
 | Role | Person | Status | Pending action |
 | --- | --- | --- | --- |
-| Piper service owner (SB-70) | Emir | Pending; initial feasibility remarks received | Confirm the revised sequential/deadline policy, especially bounded error responses while A is stuck, and record agreement. |
-| Application connection owner (SB-71) | Yasmin | Pending final contract agreement | Record agreement against the final revised contract after outstanding values/checks are settled. |
+| Piper service owner (SB-70) | Emir | Agreed to the SB-70 service behaviour (sequential processing, total deadline including queue waiting) in revision `15637c2` on 15 December 2026 ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7746135777)). The check was a small prototype with a stub engine, **not Piper**. **Final approval pending** until the revision that records the numeric limits, the SB-69 WAV format and the origin/port check. | Give final approval on that later revision. |
+| Application connection owner (SB-71) | Yasmin | Agreed on 15 December 2026 to implement the request, cancellation and stale-audio rules in revision `15637c2` ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7747325903)). This is agreement on the contract, not a statement that implementation is complete. | None for this agreement. |
 | Integration owner (SB-77) and planned reviewer | Ege | Pending; changes requested on the earlier revision | Re-review the revised contract and confirm integration agreement. |
 
 Ceren also requested changes on the earlier revision and is requested to re-review. No reviewer approval is claimed by this document.
@@ -193,10 +206,10 @@ Ceren also requested changes on the earlier revision and is requested to re-revi
 Selected Sprint 6 decisions: sequential synthesis, no DELETE endpoint, total server deadline including queue waiting, preview origin `http://127.0.0.1:4173`, default Piper port `8001`, and the endpoint-specific Origin policy in section 2.
 
 Outstanding verification/agreement:
-- Check the selected preview origin with the actual login/session flow and verify port 8001 on the demo computer; record date, revision, commands and observations.
+- Start the real Piper service on port 8001 together with the preview at `http://127.0.0.1:4173`, and verify service-side `Origin` enforcement (SB-70). The application-side sign-in and reload check is recorded in section 2.1.
 - Confirm the actual SB-69 voice name, sample rate, channel count and bit depth from WAV evidence.
 - Agree numeric total server/client/startup limits from measurements; account for queue waiting and longer accepted text.
-- Obtain Emir's confirmation that deadline errors can be returned independently of a stuck synthesis operation.
-- Record the service and integration owners' final agreement against the resulting PR revision.
+- Implement and test, in SB-70, the independent deadline response while an earlier request is stuck (feasibility confirmed by Emir using a stub-engine prototype, not Piper).
+- Record Emir's final approval and Ege's integration agreement against the resulting PR revision.
 
 These checks remain pending. This revision supplies the contract requirements and proposed deployment configuration; it does not claim a running service, completed integration or measured acceptance results.
