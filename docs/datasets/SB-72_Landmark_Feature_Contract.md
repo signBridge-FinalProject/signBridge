@@ -194,7 +194,7 @@ There is no current transformation that makes pose, hand or camera conventions s
 
 ## 7. Legacy 543 to Tasks 553 Mapping
 
-The legacy 543 layout and the MediaPipe Tasks Holistic Landmarker 553 layout are not interchangeable merely because both are holistic and both return 553 in one counting convention.
+The legacy training configuration returns 543 landmarks, including 468 face landmarks. The MediaPipe Tasks Holistic Landmarker returns 553 landmarks, including 478 face landmarks. The extra face landmarks are excluded from this model's input, but their presence does not by itself establish equivalence between the two representations.
 
 ### Legacy layout
 
