@@ -10,10 +10,10 @@ Owner: Emir. Planned reviewer: Ceren.
 | --- | --- | --- |
 | Automated tests with a fake engine in a real worker process | macOS | 35 passed; 2 real-voice tests skipped without a model |
 | Real Piper voice (opt-in smoke and log tests, manual `curl` run) | Emir's Mac (macOS, arm64) | Passed; numbers in [Measurements](#measurements) |
-| Demo computer (Windows) | — | **Pending**: see the [checklist](#demo-computer-checklist-ac-5-ac-6) |
-| Joint cancellation test with the browser client (SB-71) | — | **Pending** (AC-3) |
+| Real Piper voice with the application (Windows) | Yasmin's computer, recorded as the **tested presentation candidate** | Run on 16 December 2026 with revision `15e1b30`; results in the [checklist](#demo-computer-checklist-ac-5-ac-6). Session reload and Ctrl+C were checked on 17 December 2026 |
+| Joint cancellation test with the browser client (SB-71) | Same computer; client tests with mocks | Done for AC-3, with the limits listed under [Joint test](#joint-test-with-sb-71-ac-3) |
 
-A result from the Mac is not a demo-computer result. The Windows commands below have not been run yet.
+The Windows results were produced and reported by Yasmin and are recorded in the [SB-71 evidence at `a3b63ab`](https://github.com/signBridge-FinalProject/signBridge/blob/a3b63ab/docs/frontend/SB-71_Piper_Client.md); Emir reviewed that record and did not repeat the run. That computer is the tested presentation candidate. The final presentation computer is not fixed: any other computer must pass the checklist separately before the presentation. A result from the Mac is not a Windows result.
 
 ## What the service does
 
@@ -82,7 +82,7 @@ shasum -a 256 "$ROOT/voice/tr_TR-dfki-medium.onnx" "$ROOT/voice/tr_TR-dfki-mediu
 #           78a1d043af1f005527a76cccdde27bd628264db66069f179631288cfc7c92094 (config)
 ```
 
-`backend/tts/requirements.txt` pins every package installed in the tested environment. All 17 pinned packages resolve to `win_amd64` wheels for Python 3.11 (checked with `pip install --dry-run`; not installed on Windows yet).
+`backend/tts/requirements.txt` pins every package installed in the tested environment. All 17 pinned packages resolve to `win_amd64` wheels for Python 3.11 (checked with `pip install --dry-run`). The service was later run on Windows 11 with Python 3.11.9, piper-tts 1.9.1 and ONNX Runtime 1.32.0.
 
 The service checks the same two SHA-256 values at every start; a mismatch makes `/v1/health` report `failed`. The voice and the engine load from local files only.
 
@@ -93,8 +93,8 @@ The service checks the same two SHA-256 values at every start; a mismatch makes 
 | `SIGNBRIDGE_TTS_MODEL` | none, required | Path to `tr_TR-dfki-medium.onnx`. The config is the same path plus `.json`. |
 | `SIGNBRIDGE_TTS_PORT` | `8001` | TCP port on `127.0.0.1`. |
 | `SIGNBRIDGE_TTS_ORIGIN` | `http://127.0.0.1:4173` | The one allowed browser origin, exact, no trailing slash. |
-| `SIGNBRIDGE_TTS_DEADLINE_SECONDS` | `10` | Total server deadline per request. **Provisional starting proposal**, not agreed. |
-| `SIGNBRIDGE_TTS_STARTUP_LIMIT_SECONDS` | `60` | Limit for loading plus warm-up. **Provisional starting proposal**, not agreed. |
+| `SIGNBRIDGE_TTS_DEADLINE_SECONDS` | `10` | Total server deadline per request. Agreed starting value, see [Agreed starting limits](#agreed-starting-limits). |
+| `SIGNBRIDGE_TTS_STARTUP_LIMIT_SECONDS` | `60` | Limit for loading plus warm-up. Agreed starting value, see [Agreed starting limits](#agreed-starting-limits). |
 
 The bind address is always `127.0.0.1`. An invalid setting stops the service with exit code 2 and a message naming the variable.
 
@@ -182,7 +182,7 @@ From the repository root, with the private environment's Python:
 | Other | client disconnect, model loaded once, worker death, startup limit, unexpected 500 as JSON, engine error and empty audio keep the worker usable, `[[` neutralised, raw body limit, lone surrogates, request check order |
 | Process tests | the real entry point with the root logger at DEBUG in both processes: no request text in the output, Ctrl+C stops the worker (also when stuck), busy port (127.0.0.1 and 0.0.0.0 listeners), missing model, the HTTP process never imports Piper or ONNX Runtime, the socket is bound to 127.0.0.1 only |
 
-Scenarios 11, 12, 13, 15, 16 and 17 depend on the browser client and are tested only from the server side here. AC-3 stays open until the joint test with SB-71.
+Scenarios 11, 12, 13, 15, 16 and 17 depend on the browser client and are tested only from the server side here. The client side is covered by SB-71; see the joint test below.
 
 The Ctrl+C process tests send SIGINT and are skipped on Windows; check Ctrl+C there by hand.
 
@@ -191,6 +191,16 @@ The Ctrl+C process tests send SIGINT and are skipped on Windows; check Ctrl+C th
 ```sh
 SIGNBRIDGE_TTS_MODEL="$ROOT/voice/tr_TR-dfki-medium.onnx" "$ROOT/venv/bin/python" -m unittest backend.tts.tests.test_real_piper_smoke -v
 ```
+
+## Joint test with SB-71 (AC-3)
+
+Yasmin ran the SB-71 client against the real service (`15e1b30`) on 16 December 2026. Six confirmations from the application appear in the service log, all with status 200 ([evidence](https://github.com/signBridge-FinalProject/signBridge/blob/a3b63ab/docs/frontend/SB-71_Piper_Client.md#retest-with-the-request-traced-to-piper)).
+
+- No sound before confirmation; the sentence was heard after it.
+- "Durdur", "Düzenle" and going to "Başlangıç" each cut the sound at once, with no restart in 10 s.
+- Late responses, old timers and a newer request replacing an older one are covered by the SB-71 unit tests with mocked `fetch`, audio and timers. Discarding late results in the service is covered by the tests above.
+
+Limits: the three manual stops used about 2 s of audio. Stopping during preparation and a newer request over an older one were not tried by hand with the real service. An earlier listening session on the same day reached no Piper request and is not counted.
 
 ## Measurements
 
@@ -207,7 +217,17 @@ SIGNBRIDGE_TTS_MODEL="$ROOT/voice/tr_TR-dfki-medium.onnx" "$ROOT/venv/bin/python
 
 Times are measured by the client, from sending the request to receiving the whole WAV.
 
-**Word endings.** SB-69 listener B reported slight clipping at the ends of single words. The audio was not changed. On the Mac, Piper normalises each output so that its single highest sample reaches full scale (one sample at 32,767 per phrase; no run of clipped samples). The quiet tail after the last sound is 70–140 ms for the three single words and 211–244 ms for the three sentences. These numbers do not establish a cause; a listening check on the demo computer is still needed.
+**Yasmin's Windows computer, 16 December 2026** (tested presentation candidate): Windows 11 (10.0.26300), Python 3.11.9, piper-tts 1.9.1, ONNX Runtime 1.32.0, revision `15e1b30`. Each figure is from one run ([evidence](https://github.com/signBridge-FinalProject/signBridge/blob/a3b63ab/docs/frontend/SB-71_Piper_Client.md)).
+
+| Item | Result |
+| --- | --- |
+| WAV format | 22,050 Hz, mono, 16-bit |
+| Start to `ready` | 8.31 s in the first smoke test; 3.33 s at the later service start |
+| First request / five later short phrases | 0.12 s / 0.12–0.19 s |
+| 500 code points, smoke test | 3.26 s for 37.1 s of audio |
+| 500 code points, from the browser | 2.78 s for 32.3 s of audio |
+
+**Word endings.** SB-69 listener B reported slight clipping at the ends of single words. The audio was not changed. On the Mac, Piper normalises each output so that its single highest sample reaches full scale (one sample at 32,767 per phrase; no run of clipped samples). The quiet tail after the last sound is 70–140 ms for the three single words and 211–244 ms for the three sentences. These numbers do not establish a cause.
 
 **Listening check (Emir's Mac, 16 December 2026, one listener; not a demo-computer result).** WAVs were requested through `POST /v1/speech` from the real service and played locally. They were kept outside the repository. First run: `HASTANE`, `DOKTOR`, `YARDIM`, `Yardıma ihtiyacım var.`. Second run: `HASTANE`, `Hastane`, `Hastane.`, `Hastane burada.`.
 
@@ -216,41 +236,43 @@ Times are measured by the client, from sending the request to receiving the whol
 - When the word is spoken alone (`HASTANE`, `Hastane`, `Hastane.`), the ending sounds partly swallowed, as if the final "n" is not pronounced. A full stop did not fix it.
 - `Hastane burada.` sounded very good.
 
-The service and the audio were not changed. This is recorded as a voice limitation under [Known limits](#known-limits).
+**Listening check (Yasmin's Windows computer, 16 December 2026, one listener).** `Hastane` and `Hastane burada.` were reported clear and complete, with no clipped ending.
 
-## Proposed limits
+The service and the audio were not changed. The swallowed ending heard on the Mac is recorded as a voice limitation under [Known limits](#known-limits).
 
-These are proposals for agreement with the SB-71 owner, not agreed values.
+## Agreed starting limits
 
-| Limit | Proposal | Reason |
+Accepted as starting values by Yasmin (SB-71 owner, 16 December 2026) and Emir (service owner, 17 December 2026), based on the measurements above. Review them if another presentation computer is clearly slower.
+
+| Limit | Value | Reason |
 | --- | --- | --- |
-| Server deadline | 10 s (current default) | The longest accepted text took about 1.1 s on the Mac. In the worst case a request waits behind one other 500-code-point request. 10 s leaves a wide margin for a slower demo computer. Confirm with demo-computer numbers. |
+| Server deadline | 10 s | The longest accepted text took up to 3.26 s on the Windows computer. Waiting behind one other text of that length would take about 6.5 s in total (estimate, not measured). |
 | Client timeout (SB-71) | 15 s | Longer than the server deadline, so the server's `504` normally arrives first. The 5 s margin covers response transfer (about 1.6 MB of WAV for a 500-code-point text) and audio decoding. |
-| Startup limit | 60 s (current default) | 0.46–0.65 s on the Mac. SB-69 measured 0.53 s load and 2.4 s first synthesis on the demo computer. Keep 60 s until the first cold start there is measured, for example with antivirus scanning of the model file. |
+| Startup limit | 60 s | The slowest recorded start was 8.31 s on the Windows computer. The margin allows for a slower first start, for example with antivirus scanning of the model file. |
 
 ## Demo-computer checklist (AC-5, AC-6)
 
-Fill in on the demo computer. Record `git rev-parse HEAD` and any uncommitted changes.
+Filled in from the [SB-71 evidence](https://github.com/signBridge-FinalProject/signBridge/blob/a3b63ab/docs/frontend/SB-71_Piper_Client.md) for Yasmin's Windows computer, the tested presentation candidate. "Not recorded" means the evidence does not show the check; it does not mean that it failed. Repeat the whole list on any other computer used for the presentation, with `git rev-parse HEAD` and any uncommitted changes.
 
 | Check | Result |
 | --- | --- |
-| Date, time and Git revision | |
-| Windows version, Python version | |
-| `pip install -r backend/tts/requirements.txt` succeeded | |
-| Voice and config checksums match | |
-| Service start command used | |
-| `/v1/health` reports `ready`, voice and `sampleRate` | |
-| Start to `ready` time (from the service log) | |
-| Listening address (`Get-NetTCPConnection -LocalPort 8001 -State Listen`): only `127.0.0.1` | |
-| Preview running at the same time at `http://127.0.0.1:4173` (`npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`) | |
-| Sign-in and reload still work at `http://127.0.0.1:4173` with the service running | |
-| Speech request from the browser at `http://127.0.0.1:4173` returns 200 and the audio is **audible** | |
-| A request without or with another `Origin` returns 403 | |
-| Request times: first after start, later short phrases, one long text | |
-| Word endings: clipping heard? | |
-| Ctrl+C stops the service; no `python.exe` worker left in Task Manager | |
+| Date, time and Git revision | 16 December 2026; six traced confirmations 22:20–22:27 (UTC+3). Service `15e1b30`; application `32cc710` plus the SB-71 changes |
+| Windows version, Python version | Windows 11 (10.0.26300), Python 3.11.9 |
+| `pip install -r backend/tts/requirements.txt` succeeded | The service ran in a private venv with piper-tts 1.9.1 and ONNX Runtime 1.32.0; the install command itself is not recorded |
+| Voice and config checksums match | Yes, both |
+| Service start command used | Not recorded |
+| `/v1/health` reports `ready`, voice and `sampleRate` | `ready`, 22,050 Hz, voice `tr_TR-dfki-medium` |
+| Start to `ready` time (from the service log) | 8.31 s first smoke test; 3.33 s later service start |
+| Listening address (`Get-NetTCPConnection -LocalPort 8001 -State Listen`): only `127.0.0.1` | `127.0.0.1:8001` only |
+| Preview running at the same time at `http://127.0.0.1:4173` (`npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`) | Yes, production preview at this address |
+| Sign-in and reload still work at `http://127.0.0.1:4173` with the service running | Yes for the session: with Piper running, Yasmin reloaded `/iki-yonlu` with Ctrl+R and stayed signed in (reported 17 December 2026). A new sign-in with Piper running was not reported separately |
+| Speech request from the browser at `http://127.0.0.1:4173` returns 200 and the audio is **audible** | Yes: six confirmations from the application, all 200, heard by Yasmin |
+| A request without or with another `Origin` returns 403 | Yes: speech POST without `Origin` and health with another `Origin` both 403 |
+| Request times: first after start, later short phrases, one long text | 0.12 s; 0.12–0.19 s; 3.26 s for 500 code points (2.78 s from the browser) |
+| Word endings: clipping heard? | No, for `Hastane` and `Hastane burada.` (one listener) |
+| Ctrl+C stops the service; no `python.exe` worker left in Task Manager | Yes: at 00:48 (UTC+3) on 17 December 2026 Ctrl+C ended all three Piper processes and freed port 8001; the preview kept running. That run had handled no speech request, so stopping during synthesis is not covered. The five automated Ctrl+C tests are skipped on Windows |
 
-Speech from the browser needs the SB-71 client. Until it exists, use the PowerShell `curl.exe` example for the service and record the browser check as pending.
+Speech from the browser needs the SB-71 client ([PR #76](https://github.com/signBridge-FinalProject/signBridge/pull/76)). Close all old tabs of the application first, because the service worker can serve a cached older build.
 
 ## Known limits
 
@@ -258,8 +280,9 @@ Speech from the browser needs the SB-71 client. Until it exists, use the PowerSh
 - Aborting a request does not stop a running synthesis; the client must discard stale audio (SB-68 section 5).
 - Malformed HTTP, such as broken request lines or headers, is answered by aiohttp before the service code runs, and those responses are not in the contract's JSON shape. Browsers do not send such requests.
 - The worker is not restarted automatically after it dies.
-- **Voice limitation.** Single words spoken alone can sound partly swallowed at the end, and their stress can vary between runs. Short sentences such as `Hastane burada.` sounded clearly better in the Mac listening check (one listener). Suggestion for the demo, **to be agreed with the SB-71 owner**: speak short sentences rather than single words. This is not agreed yet and is not enforced by the service.
-- The demo-computer checks, the SB-71 integration and the numeric limits are pending.
+- **Voice limitation.** Single words spoken alone can sound partly swallowed at the end, and their stress can vary between runs. Short sentences such as `Hastane burada.` sounded clearly better in the Mac listening check (one listener). On the Windows computer another listener heard `Hastane` complete. Suggestion for the demo, **to be agreed with the SB-71 owner**: speak short sentences rather than single words. This is not agreed yet and is not enforced by the service.
+- Ctrl+C on Windows was checked only in a run without speech requests, not during synthesis.
+- The checklist must be repeated on any other presentation computer.
 
 ## Licence
 

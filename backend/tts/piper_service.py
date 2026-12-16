@@ -57,8 +57,8 @@ class Config:
     model: str
     port: int = 8001
     origin: str = "http://127.0.0.1:4173"
-    deadline: float = 10.0  # provisional, not yet agreed
-    startup_limit: float = 60.0  # provisional, not yet agreed
+    deadline: float = 10.0  # agreed starting value (SB-70 document)
+    startup_limit: float = 60.0  # agreed starting value (SB-70 document)
 
 
 def _seconds(env, name, default):
