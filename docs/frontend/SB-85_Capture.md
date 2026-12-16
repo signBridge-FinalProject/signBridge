@@ -11,10 +11,14 @@ produces on the demo computer.
 **Status:** implementation and unit tests done on 16 December 2026, revised the same
 day to address `emirersan2135` and `YasminMlgr`'s review of PR #75 (local-video
 lifecycle, async disposal/cancellation, an AC-5 usability check, AC-1 error/recovery
-states, and the AC-4 telemetry note below). The browser/camera checks that need a
-real device and a real camera — permission states, the FPS measurement itself, and
-the no-network check — are not done yet (section 5 and section 6 are recorded as
-`_pending_`, not estimated).
+states, and the AC-4 telemetry note below), then revised again the same day for
+`EgeErdem35`'s follow-up review: a source-switching race that could still open the
+camera for real (or show a stale/misleading state) after the user had already
+switched source, duplicate processing of one un-advanced video frame in the
+`requestAnimationFrame` fallback path, and keyboard access to "Video seç". The
+browser/camera checks that need a real device and a real camera — permission states,
+the FPS measurement itself, and the no-network check — are not done yet (section 5
+and section 6 are recorded as `_pending_`, not estimated).
 
 ## 1. Scope
 
@@ -41,6 +45,7 @@ the no-network check — are not done yet (section 5 and section 6 are recorded 
 | `frontend/src/recognition/captureSession.js` | Pure in-memory state machine: start, buffer, finish, retry, bounded buffer, AC-5 usability check (`hasEnoughDetection`). No browser API. |
 | `frontend/src/recognition/captureSession.test.js` | 18 `node:test` tests on the state machine, with a stub feature extractor. |
 | `frontend/src/recognition/browserCapture.js` | Camera/local-video/`HolisticLandmarker` wiring, permission detection, the continuous detect loop and FPS measurement. Mirrors the engine/session split already used for speech (`browserSpeech.js` / `speechSession.js`). |
+| `frontend/src/recognition/browserCapture.test.js` | 5 `node:test` tests on `createFallbackFrameGate()`, the one pure piece of this module's detect loop (no browser needed). |
 | `frontend/src/recognition/CapturePanel.jsx` | React panel: source choice (camera/local video), permission and error states, Start/Finish, retry messaging, FPS readout. |
 | `frontend/src/screens.jsx` (`CaptureHarness`) | Internal test screen at `/dahili/kayit`, not listed on the home screen. Exercises the panel on its own, ahead of SB-77 wiring it into a real conversation screen. |
 | `frontend/scripts/fetch-model.mjs`, `frontend/scripts/prepare-assets.mjs` | Fetch the same MediaPipe model SB-57 uses, and copy the WASM runtime into `public/`, both gitignored (`frontend/.gitignore`). Identical approach to `benchmark/browser-landmarks`, so the model and runtime are served from this app's own origin, not a CDN, at run time. |
@@ -135,10 +140,63 @@ file, and `HolisticLandmarker`:
   generation; a step that resolves after its generation is stale stops whatever it
   just acquired (camera tracks, the landmarker) and returns without attaching
   anything to the engine.
+- **Stale cleanup must release only what it owns (AC-6 — an `EgeErdem35` review
+  finding).** The engine-level guard above stops the *stale* resource correctly, but
+  its cleanup used to call the shared `closeCamera()`/`closeLocalVideo()`, which
+  unconditionally cleared the shared `stream`/`objectUrl`/`el.srcObject`/`el.src`
+  fields — if a second, newer open had already raced ahead and attached its own
+  stream or file to the same element by the time the stale one's cleanup ran, that
+  cleanup would wipe out the newer, still-valid resource rather than its own.
+  `openCamera()`'s and `openLocalVideo()`'s stale-cleanup paths now always stop/
+  revoke their own acquired resource, but only clear the shared fields when those
+  still point at the one they themselves acquired (`releaseStaleCamera()` in
+  `browserCapture.js` checks `stream === acquired`; `openLocalVideo()`'s own
+  `releaseStaleVideo()` checks `objectUrl === myObjectUrl`).
+- **Source-switch race at the panel level (AC-1, AC-6 — an `EgeErdem35` review
+  finding).** The engine-level generation guard only protects calls already in
+  flight on the *engine*; it cannot stop `CapturePanel.jsx` from issuing a *new*
+  engine call after the user has switched away. Concretely: `openCamera()` first
+  awaits `getCameraAvailability()`, and while that is pending the source/camera
+  buttons are still clickable (only `capturing` disables them), so a user could
+  switch to "Yerel video" before that resolves; the panel would then still call
+  `engineRef.current.openCamera(...)` for real — an unwanted camera prompt/open
+  after the UI had already moved to the file flow — and then overwrite the file
+  flow's state with the camera open's result (or, if the model-load step inside
+  `startLoop()` was the one still pending, show a "model error" for what was really
+  just an abandoned, stale attempt). `CapturePanel.jsx` now keeps its own
+  `epochRef` counter: `openCamera()`, `openFile()`, `startLoop()`, `handleStart()`,
+  `closeSource()`, and unmount each bump it before starting or abandoning an open,
+  and each resumes from an `await` only if the counter still matches what it
+  captured at the start — otherwise it returns without touching React state, and
+  if the engine call it was waiting on did succeed anyway (so some resource is now
+  attached), it immediately closes that resource again.
+- **Duplicate frame processing in the `requestAnimationFrame` fallback (AC-3,
+  AC-5 — an `EgeErdem35` review finding).** `run()` prefers
+  `videoEl.requestVideoFrameCallback`, which the browser guarantees fires exactly
+  once per presented decoded frame. Without it (the `requestAnimationFrame`
+  fallback), the callback can fire more often than the video actually presents a
+  new picture (for example a 30 FPS clip under a 60+ Hz display), processing the
+  same frame more than once — inflating the reported FPS, and, for a short clip,
+  potentially letting it pass the `MIN_FRAMES` minimum on duplicate samples rather
+  than genuinely distinct ones. `createFallbackFrameGate()` tracks
+  `videoEl.currentTime` and rejects a tick that has not advanced since the last
+  one it accepted; `run()` applies it only on the fallback path (the exact
+  `requestVideoFrameCallback` path needs no gating). It is a best-effort signal —
+  `currentTime` is not specified to be quantised to decode boundaries — but it is
+  the same approach used generally before `requestVideoFrameCallback` existed, and
+  the gate itself is unit-tested (`browserCapture.test.js`).
+- **Keyboard access to "Video seç" (an `EgeErdem35` review finding).** The file
+  input was `hidden`, which removes an element from the accessibility tree and the
+  tab order entirely — the label wrapping it is not itself a focusable control, so
+  the control could not be reached or activated by keyboard at all. The input is
+  now visually hidden instead (clipped to 1×1px, `.file-label` in `styles.css`)
+  while staying in the DOM and focusable, with the label showing the standard
+  focus ring via `:focus-within` since the input itself has no visible box.
 
-This module is not unit-tested directly (it needs a real camera and a real
-`HolisticLandmarker`, like `browserSpeech.js` is not unit-tested for the same
-reason); section 6 records its verification on a real device once done.
+This module is not unit-tested directly beyond `createFallbackFrameGate()` above (it
+needs a real camera and a real `HolisticLandmarker`, like `browserSpeech.js` is not
+unit-tested for the same reason); section 6 records its verification on a real
+device once done.
 
 **AC-4 correction — library telemetry.** The `@mediapipe/tasks-vision` package's own
 Privacy Notice states that its Tasks APIs send periodic usage/performance telemetry
@@ -192,14 +250,23 @@ _pending._ To be recorded once run on a real device with a real camera:
   confirming AC-4 needs this explicit check, not only the code's design).
 - Aspect ratio: SB-76 is still in progress; once it reports a finding, add it here
   (or state explicitly that 1280×720 (ideal) is unaffected).
+- Keyboard: "Video seç" is reachable by Tab and activatable with Enter/Space, with a
+  visible focus ring, on the actual demo browser (fixed per `EgeErdem35`'s review;
+  confirm it holds outside the browser used to find the original bug).
+- Fallback frame gate: on the demo browser/device, confirm whether
+  `requestVideoFrameCallback` is actually used (most current desktop/mobile
+  browsers support it) or whether the `requestAnimationFrame` fallback path (and
+  therefore `createFallbackFrameGate()`) is the one exercised; if it's the
+  fallback, sanity-check the reported FPS/frame count against a known clip length.
 - `npm test` and `npm run build` pass with the real `@mediapipe/tasks-vision`
   package installed (done without the model present; see section 7).
 
 ## 7. Checks run so far
 
-- `npm test` in `frontend/`: 42 passed (18 for `captureSession.js`, up from 13 after
-  the review-driven AC-5 usability check; the existing 24 `features.js`/speech
-  tests are unaffected and `features.js` itself was not changed).
+- `npm test` in `frontend/`: 47 passed (18 for `captureSession.js`; 5 new for
+  `browserCapture.js`'s `createFallbackFrameGate()`, added for `EgeErdem35`'s
+  frame-counting finding; the existing 24 `features.js`/speech tests are
+  unaffected and `features.js` itself was not changed).
 - `npm run build` passed with `@mediapipe/tasks-vision` added as a dependency and
   `public/wasm` populated by `prepare-assets`. The model file itself
   (`public/models/holistic_landmarker.task`) is fetched from a third-party host
@@ -226,5 +293,5 @@ _pending._ To be recorded once run on a real device with a real camera:
 | AC-3 Measured demo-computer FPS vs ≥15 FPS target, distinct from SB-57 | Measurement method implemented; value pending (section 5) |
 | AC-4 No recording/upload by default; network behaviour verified | Designed for (frames never stored, model/WASM served locally); `@mediapipe/tasks-vision`'s own periodic telemetry call documented, not blocked (section 4); explicit network-panel check pending (section 6) |
 | AC-5 Start/Finish for one isolated sign, bounds, retry, usability check | Done — `captureSession.js`, unit-tested (section 3), including the `hasEnoughDetection` check added after review |
-| AC-6 Increasing timestamps, bounded buffers, reset, camera cleanup, async cancellation; SB-72/SB-76 mirroring | Done for timestamps/buffers/cleanup/cancellation (sections 3–4); no mirroring applied, per SB-72 section 6; aspect-ratio finding pending SB-76 (section 6) |
+| AC-6 Increasing timestamps, bounded buffers, reset, camera cleanup, async cancellation; SB-72/SB-76 mirroring | Done for timestamps/buffers/cleanup/cancellation, including the panel-level source-switch race and stale-cleanup-ownership fixes from `EgeErdem35`'s review (sections 3–4); no mirroring applied, per SB-72 section 6; aspect-ratio finding pending SB-76 (section 6) |
 | AC-7 Confluence and Jira links | Pending |
