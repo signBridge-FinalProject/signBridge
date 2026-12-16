@@ -16,16 +16,16 @@ Scope: the interface between the SignBridge-TR browser application and the small
 | Item | Value |
 | --- | --- |
 | Bind address | `127.0.0.1` only (never `0.0.0.0`). |
-| Piper port | Default `8001`, configurable by environment variable. **Demo-computer check partly done:** no listener was found on TCP 8001 at the recorded check time (section 2.1). This does not show that Piper can run there. Running the application, its existing session middleware and the real Piper together remains pending under SB-70. |
+| Piper port | Default `8001`, configurable by environment variable. **Demo-computer check partly done:** no listener was found on TCP 8001 at the recorded check time (section 2.1). The real Piper later ran on this port together with the application preview on Yasmin's Windows computer (tested presentation candidate, 16 December 2026); see the [SB-70 record](SB-70_Local_Piper_Service.md#demo-computer-checklist-ac-5-ac-6). With Piper running, the signed-in session was kept after a page reload (reported by Yasmin, 17 December 2026). |
 | Base path | `/v1`. |
-| Demo application origin | Selected configuration: **`http://127.0.0.1:4173`** (production preview), with no trailing slash. Open the demo using exactly this address, not `localhost`. The application side was checked at this origin for sign-in and reload persistence (section 2.1). **Pending:** the same origin with the real Piper service. Do not silently substitute another port or host. |
+| Demo application origin | Selected configuration: **`http://127.0.0.1:4173`** (production preview), with no trailing slash. Open the demo using exactly this address, not `localhost`. The application side was checked at this origin for sign-in and reload persistence (section 2.1). Speech requests from this origin to the real Piper service succeeded on Yasmin's Windows computer (tested presentation candidate, 16 December 2026). Do not silently substitute another port or host. |
 | Credentials | No cookies or authorization headers are sent to Piper. Origin validation is a browser-access policy, not authentication of a person or a local program. |
 | `POST /v1/speech` | Require an `Origin` header exactly matching the configured demo origin. Missing, literal `null` or different origins return `403 origin_not_allowed` before synthesis. Local `curl`/test clients must supply the matching header. |
 | `GET /v1/health` | Accept requests without `Origin`; no CORS headers are needed for those requests. If `Origin` is present, require an exact match; literal `null` and different values return `403 origin_not_allowed`. |
 | CORS preflight | For `OPTIONS` preflight to `/v1/speech`, require the same matching `Origin` as POST, `Access-Control-Request-Method: POST`, and allow `Content-Type`. Reject missing, `null` or different origins with `403 origin_not_allowed`; preflight does not start synthesis. |
 | CORS response | For the allowed origin, return `Access-Control-Allow-Methods: GET, POST, OPTIONS` and `Access-Control-Allow-Headers: Content-Type` on successful preflight, together with `Access-Control-Allow-Origin` with that exact value. Every actual `GET /v1/health` and `POST /v1/speech` response to a request from the allowed origin, including every error response, also carries `Access-Control-Allow-Origin` with that exact value, so the browser can read both WAV and JSON error bodies. Actual allowed-origin responses, including errors, expose `X-Request-Id` through `Access-Control-Expose-Headers: X-Request-Id`. Do not grant CORS access to rejected origins; the browser may report a generic network/CORS error rather than expose their JSON error. No wildcard (`*`). |
 
-The addresses above are selected configuration. AC-4 is not marked verified: the service-side checks below remain pending.
+The addresses above are selected configuration. The service-side address and `Origin` checks were run on Yasmin's Windows computer (tested presentation candidate, 16 December 2026), and the signed-in session was kept after a reload with Piper running ([SB-70 record](SB-70_Local_Piper_Service.md#demo-computer-checklist-ac-5-ac-6)).
 
 ### 2.1 Demo-computer check record (15 December 2026)
 
@@ -39,7 +39,7 @@ Revision `15637c2`, Turkey Standard Time, one demo computer. Details and the ful
 | Sign-in and reload | **Manual check by the user** in their own Chrome at exactly this origin: sign-in succeeded, and after a reload (Ctrl+R) the home page and the "Çıkış yap" button were still shown. Reported by the user, not independently observed. Complete for sign-in and reload persistence only. |
 | Log-out | **Manual observation by the user** (15 December 2026): pressing the log-out button returned the browser to the `/giris` page. Reported by the user, not independently observed. |
 
-Not checked: a protected route other than the home page, the real Piper service (not started), numeric timeouts and WAV properties. Actual Piper startup and service-side `Origin` enforcement remain pending under SB-70.
+Not checked: a protected route other than the home page, the real Piper service (not started), numeric timeouts and WAV properties. These were outside this check; later results are in the [SB-70 record](SB-70_Local_Piper_Service.md#demo-computer-checklist-ac-5-ac-6).
 
 ## 3. Endpoints
 
@@ -50,7 +50,7 @@ Reports readiness so the application can show "service not ready" before the use
 Response `200 application/json`:
 
 ```json
-{ "status": "ready", "voice": "<voice name from SB-69>", "sampleRate": 22050 }
+{ "status": "ready", "voice": "tr_TR-dfki-medium", "sampleRate": 22050 }
 ```
 
 `status` has three values, so that loading and failure can be told apart:
@@ -61,7 +61,7 @@ Response `200 application/json`:
 | `loading` | Model load in progress | Show "not ready"; the application may check again shortly |
 | `failed` | Model load failed; the service will not become ready without a restart or fix | Show the Turkish error; do not keep retrying; report to the team |
 
-`sampleRate` is a JSON integer in Hz, not a string. **22050 is illustrative only**, not a verified rate. Confirm the voice name, native sample rate, channel count and bit depth against the actual SB-69 WAV output before recording final values. The candidate `tr_TR-dfki-medium`, 22,050 Hz, mono, 16-bit remains unconfirmed here.
+`sampleRate` is a JSON integer in Hz, not a string, read by the service from its real warm-up WAV. **Measured in SB-70 from real Piper output** (piper-tts 1.9.1, the pinned SB-69 voice, on Emir's Mac, 16 December 2026): voice `tr_TR-dfki-medium`, 22,050 Hz, mono, 16-bit PCM, and health `sampleRate` 22050 matching the WAV. The same format was observed on Yasmin's Windows computer (tested presentation candidate, 16 December 2026) ([SB-70 record](SB-70_Local_Piper_Service.md#measurements)).
 
 For `loading` and `failed`, omit `voice` and `sampleRate`; `failed` adds `"error": "model_load_failed"` (a code only, no file paths or exception text).
 
@@ -84,8 +84,8 @@ Request body:
 
 Success response `200`:
 
-- `Content-Type: audio/wav` (WAV container; channel count and bit depth **[TO CONFIRM]** from SB-69 output, expected mono 16-bit PCM).
-- Sample rate = the loaded voice model's rate (`sampleRate` in `/v1/health`); the expected 22,050 Hz, mono, 16-bit must be confirmed against real SB-69 output.
+- `Content-Type: audio/wav` (WAV container; mono 16-bit PCM, measured from real Piper output in SB-70 on Emir's Mac and on Yasmin's Windows computer).
+- Sample rate = the loaded voice model's rate (`sampleRate` in `/v1/health`); 22,050 Hz for `tr_TR-dfki-medium`, measured in SB-70 as above.
 - Header `X-Request-Id`: echo of the request id.
 - Header `Cache-Control: no-store`.
 - Body: the complete WAV file (no streaming in Sprint 6).
@@ -145,12 +145,16 @@ Service (SB-70):
 
 | Item | Rule |
 | --- | --- |
-| Server deadline | One per-request total deadline measured from server receipt, including queue waiting and synthesis. On expiry return `504 synthesis_timeout`; do not restart the budget when synthesis starts. Numeric value **[TO MEASURE / owner agreement pending]**. |
-| Client timeout | Covers waiting, response transfer and audio preparation. Set longer than the agreed total server deadline by a documented margin. Its timeout handler must enforce section 5, not only abort fetch. Numeric value **[TO MEASURE / owner agreement pending]**. |
-| Warm-up | Permitted before `ready` using fixed non-user text; keep `loading`, discard the generated audio and use a bounded startup wait. Exact startup limit **[TO CONFIRM]**. No first-request latency guarantee. |
+| Server deadline | One per-request total deadline measured from server receipt, including queue waiting and synthesis. On expiry return `504 synthesis_timeout`; do not restart the budget when synthesis starts. Agreed starting value: **10 s**. |
+| Client timeout | Covers waiting, response transfer and audio preparation. Set longer than the agreed total server deadline by a documented margin. Its timeout handler must enforce section 5, not only abort fetch. Agreed starting value: **15 s**. |
+| Warm-up | Permitted before `ready` using fixed non-user text; keep `loading`, discard the generated audio and use a bounded startup wait. Agreed starting limit: **60 s**. No first-request latency guarantee. |
 | Latency target | **[TO CONFIRM]** from SB-69 measurements on the demo computer; no latency target is claimed as met here. |
 
 Emir reports that SB-69 measured approximately 2.4 s for the first synthesis and 0.03–0.05 s for subsequent phrases. These are reported measurements, not independently reverified in this revision, and do not establish a safe deadline for every accepted 500-code-point text.
+
+**SB-70 measurements (Emir's Mac only, 16 December 2026, three runs; not the demo computer):** start to `ready` including warm-up 0.46–0.65 s; first request after warm-up 0.030–0.032 s; later short phrases 0.029–0.065 s; a valid 500-code-point Turkish text 1.02–1.09 s for about 37 s of audio. Times are measured by the client and include the whole WAV response.
+
+**Yasmin's Windows computer (tested presentation candidate, 16 December 2026):** start to `ready` 3.33–8.31 s; short phrases 0.12–0.19 s; 500 code points up to 3.26 s. Yasmin (16 December 2026) and Emir (17 December 2026) accepted 10 s, 15 s and 60 s as starting values on this basis ([reasons](SB-70_Local_Piper_Service.md#agreed-starting-limits)). Review them if another presentation computer is clearly slower.
 
 **Known limitation:** an HTTP timeout does not prove Piper stopped internally. If A never finishes, sequential synthesis capacity may remain occupied and later requests may also time out. Manual service restart or another explicitly documented recovery action may be required. Bounded error responses do not imply automatic recovery. Emir accepted this limitation in his comment of 15 December 2026.
 
@@ -198,19 +202,16 @@ Agreement is recorded only after explicit confirmation against the revised PR. F
 
 | Role | Person | Status | Pending action |
 | --- | --- | --- | --- |
-| Piper service owner (SB-70) | Emir | Agreed to the SB-70 service behaviour (sequential processing, total deadline including queue waiting) in revision `15637c2` on 15 December 2026 ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7746135777)). The check was a small prototype with a stub engine, **not Piper**. **Final approval pending** until the revision that records the numeric limits, the SB-69 WAV format and the origin/port check. | Give final approval on that later revision. |
+| Piper service owner (SB-70) | Emir | Agreed to the SB-70 service behaviour (sequential processing, total deadline including queue waiting) in revision `15637c2` on 15 December 2026 ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7746135777)); that check used a stub engine, not Piper. **Approved revision `68afd37` on 15 December 2026** ([PR #72](https://github.com/signBridge-FinalProject/signBridge/pull/72)), with the numeric limits, the WAV format and the real Piper checks to be settled in SB-70. | None for this approval. Numeric starting limits agreed with Yasmin (section 6). |
 | Application connection owner (SB-71) | Yasmin | Agreed on 15 December 2026 to implement the request, cancellation and stale-audio rules in revision `15637c2` ([comment](https://github.com/signBridge-FinalProject/signBridge/pull/72#issuecomment-7747325903)). This is agreement on the contract, not a statement that implementation is complete. | None for this agreement. |
-| Integration owner (SB-77) and planned reviewer | Ege | Pending; changes requested on the earlier revision | Re-review the revised contract and confirm integration agreement. |
+| Integration owner (SB-77) and planned reviewer | Ege | **Approved revision `68afd37` for SB-77 integration** ([PR #72](https://github.com/signBridge-FinalProject/signBridge/pull/72)). | None for this approval. |
 
-Ceren also requested changes on the earlier revision and is requested to re-review. No reviewer approval is claimed by this document.
+Ceren also requested changes on the earlier revision and is requested to re-review. No approval from Ceren is claimed by this document.
 
 Selected Sprint 6 decisions: sequential synthesis, no DELETE endpoint, total server deadline including queue waiting, preview origin `http://127.0.0.1:4173`, default Piper port `8001`, and the endpoint-specific Origin policy in section 2.
 
 Outstanding verification/agreement:
-- Start the real Piper service on port 8001 together with the preview at `http://127.0.0.1:4173`, and verify service-side `Origin` enforcement (SB-70). The application-side sign-in and reload check is recorded in section 2.1.
-- Confirm the actual SB-69 voice name, sample rate, channel count and bit depth from WAV evidence.
-- Agree numeric total server/client/startup limits from measurements; account for queue waiting and longer accepted text.
-- Implement and test, in SB-70, the independent deadline response while an earlier request is stuck (feasibility confirmed by Emir using a stub-engine prototype, not Piper).
-- Record Emir's final approval and Ege's integration agreement against the resulting PR revision.
+- Repeat the SB-70 checklist on any other computer used for the presentation.
+- The independent deadline response while an earlier request is stuck is implemented in SB-70 and tested with a fake engine in a real worker process (scenario 18). The joint test with the SB-71 client and its limits are in the [SB-70 record](SB-70_Local_Piper_Service.md#joint-test-with-sb-71-ac-3).
 
-These checks remain pending. This revision supplies the contract requirements and proposed deployment configuration; it does not claim a running service, completed integration or measured acceptance results.
+This revision does not claim completed integration or results for a final presentation computer.
