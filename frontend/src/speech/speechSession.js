@@ -1,4 +1,4 @@
-// SB-59: one confirmed-speech session for the conversation screen. It owns no text.
+// SB-59, SB-71: one confirmed-speech session for the conversation screen. It stores and logs no text.
 // The screen passes the confirmed sentence to confirm(); typing or editing never reaches this module.
 
 // The only processing applied to the sentence: leading and trailing whitespace is removed.
@@ -13,6 +13,7 @@ export function createSpeechSession(engine, onChange = () => {}) {
   let state = IDLE
   let token = 0 // bumped on every cancel, so late events of an old speech are ignored
   let handle = null
+  let current = '' // the sentence of the request in progress
   let disposed = false
 
   function set(next) {
@@ -24,9 +25,12 @@ export function createSpeechSession(engine, onChange = () => {}) {
   // Returns true only if a new speech was started by this call.
   function confirm(text) {
     if (disposed) return false
-    if (state.phase === 'preparing' || state.phase === 'speaking') return false // double activation
     const sentence = prepareSpeechText(text)
     if (!sentence) return false
+    const busy = state.phase === 'preparing' || state.phase === 'speaking'
+    if (busy && sentence === current) return false // double activation
+    if (busy) cancel() // a newer confirmation replaces the older request
+    current = sentence
     const mine = ++token
     set({ phase: 'preparing', error: null })
     handle = engine.speak(sentence, {

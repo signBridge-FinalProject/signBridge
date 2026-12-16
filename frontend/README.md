@@ -27,11 +27,22 @@ npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
 
 Open <http://127.0.0.1:4173/>. The build writes the app and a versioned service worker to `dist/`. Only the production build registers the worker. After a first successful online installation of the worker, it serves the shell, icons and fonts offline. The local demo needs the preview or dev server for sign-in, protected navigation and logout. Serving only `dist/` does not provide the session endpoint. The keyboard and installation guides remain public and available offline after installation.
 
+## Speech service
+
+Speech needs the local Piper service (SB-70) running on `127.0.0.1:8001`. The service accepts one origin, by default `http://127.0.0.1:4173`, so use the build and preview commands above; the dev server on port 5173 is rejected unless the service is configured for it. Without the service the screen works and shows a Turkish error after confirmation.
+
+Optional build-time settings (restart `dev`, or rebuild for `preview`):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VITE_TTS_PORT` | `8001` | Service port. The host is always `127.0.0.1`. |
+| `VITE_TTS_TIMEOUT_MS` | `15000` | Client timeout until audio starts. **Provisional**, not agreed. |
+
 ## Add a screen
 
 Register a child route under `Layout` in [src/main.jsx](src/main.jsx). Each screen renders one descriptive `h1` with `tabIndex={-1}`. The [shared layout](src/Layout.jsx) supplies the skip link, navigation, main landmark and footer. On a pathname change it sets the document title from the heading and moves focus there, including on browser Back and Forward. Initial loading leaves the skip link first in the tab order.
 
-The public login is `/giris`. The current application routes are `/`, `/isaretten-sese`, `/sesten-isarete`, `/iki-yonlu`, `/hizli-ifadeler`, `/klavye` and `/kurulum`, with a recovery link for unknown paths. SB-54 covers MF1’s PWA launch foundation and MF12’s shared navigation and reading experience. SB-55 adds the mode selection on the home page and four static screen shells ([record](../docs/frontend/SB-55_Screen_Shells.md)). The shells hold placeholder content only: they never open the camera or microphone, recognise signs or call a server, and they do not speak, with one exception. SB-59 adds a typed-sentence speech prototype to `/iki-yonlu`: the user enters, reviews and explicitly confirms a Turkish sentence, which the browser then speaks with an on-device Turkish voice ([record](../docs/frontend/SB-59_Turkish_Speech_Prototype.md)). Run `npm test` for its automated checks.
+The public login is `/giris`. The current application routes are `/`, `/isaretten-sese`, `/sesten-isarete`, `/iki-yonlu`, `/hizli-ifadeler`, `/klavye` and `/kurulum`, with a recovery link for unknown paths. SB-54 covers MF1’s PWA launch foundation and MF12’s shared navigation and reading experience. SB-55 adds the mode selection on the home page and four static screen shells ([record](../docs/frontend/SB-55_Screen_Shells.md)). The shells hold placeholder content only: they never open the camera or microphone, recognise signs or call a server, and they do not speak, with one exception. SB-59 adds typed-sentence speech to `/iki-yonlu`: the user enters, reviews and explicitly confirms a Turkish sentence ([record](../docs/frontend/SB-59_Turkish_Speech_Prototype.md)). Since SB-71 the confirmed sentence is spoken by the local Piper service instead of the browser voice, with no browser-speech fallback ([record](../docs/frontend/SB-71_Piper_Client.md)). Run `npm test` for its automated checks.
 
 ## Verify the local demo
 
