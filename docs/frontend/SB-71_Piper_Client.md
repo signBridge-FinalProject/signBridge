@@ -3,7 +3,7 @@
 - **Jira:** [SB-71](https://el-dili.atlassian.net/browse/SB-71)
 - **Contract:** [SB-68](../SB-68_Piper_TTS_Service_Contract.md) · **Service:** SB-70 ([PR #74](https://github.com/signBridge-FinalProject/signBridge/pull/74), not merged when this was written; no service code is copied here)
 - **Owner:** Yasmin Malgir
-- **Status:** Client implemented and tested with mocks. Run against the real Piper service on a development computer (below). Listened to by Yasmin Malgir with requests traced in the service log, on a development computer. **Not verified on the demo computer.**
+- **Status:** Client implemented and tested with mocks. Run against the real Piper service on a development computer (below). Listened to by Yasmin Malgir with requests traced in the service log, on a development computer. That computer is a **tested presentation candidate**; it is not confirmed as the final presentation computer.
 
 ## Behaviour
 
@@ -13,9 +13,15 @@
 - Every response, timer and audio event is checked against the request it belongs to. A response must carry the matching `X-Request-Id` and `audio/wav`.
 - Errors are shown in Turkish. The browser speech engine of SB-59 is removed; there is no fallback.
 
-## Provisional values
+## Time limits (agreed starting settings)
 
-The client timeout is 15 s (`VITE_TTS_TIMEOUT_MS`), covering waiting, transfer and audio preparation, not listening. It follows the SB-70 proposal together with a 10 s server deadline and 60 s startup limit. **None of the three is agreed.** They depend on demo-computer measurements and agreement between Emir and Yasmin.
+| Limit | Value |
+| --- | --- |
+| Server deadline | 10 s |
+| Client timeout (`VITE_TTS_TIMEOUT_MS`), covering waiting, transfer and audio preparation, not listening | 15 s |
+| Service startup limit | 60 s |
+
+These are the agreed starting settings. They can be revised after measurements on the final presentation computer.
 
 ## Automated checks
 
@@ -23,7 +29,7 @@ The client timeout is 15 s (`VITE_TTS_TIMEOUT_MS`), covering waiting, transfer a
 
 ## Real-service checks on a development computer (16 December 2026)
 
-This computer is **not confirmed to be the presentation computer**, so none of this is a demo-computer result.
+This computer is a **tested presentation candidate**. It is not confirmed as the final presentation computer.
 
 | Item | Value |
 | --- | --- |
@@ -47,7 +53,7 @@ This computer is **not confirmed to be the presentation computer**, so none of t
 | Browser: 27 and 22 code points | 0.35 s and 0.21 s |
 | Browser: 500 code points | 2.78 s for 32.3 s of audio |
 
-Each figure comes from one run on one computer. The limits stay provisional.
+Each figure comes from one run on one computer.
 
 ## Manual listening by Yasmin Malgir (16 December 2026, same computer)
 
@@ -85,6 +91,12 @@ Yasmin reported:
 
 **Limit:** the three stop checks used a short sentence (27 code points, about 2 s of audio), not a long one, so the window for hearing a cut was small. The log shows request arrival and status only, not playback or cancellation.
 
+## Final checks (17 December 2026, same computer)
+
+- **Session reload:** with the service running, Yasmin reloaded with Ctrl+R and reported that the session stayed signed in.
+- **Ctrl+C on Windows:** Yasmin pressed Ctrl+C in the service terminal. The log showed `stopping` and `stopped` (00:48:28), the launcher, service and worker processes had exited, port 8001 was free and the preview stayed up. The service had handled no speech request in that run, so this does not cover stopping during synthesis.
+- **O-2, service off:** Yasmin reported hearing no sound. The requested steps were a double click on "Onayla ve seslendir", 15 s of listening and one repeat; this is not the SB-58 V9 setup. **No browser record of the `/v1/speech` requests was captured**, the stopped service logged nothing and the exact time was not noted, so the page's requests could not be compared with what was heard.
+
 ## Acceptance criteria
 
 | Criterion | Evidence | Assessment |
@@ -100,16 +112,16 @@ Yasmin reported:
 | Observation | Status |
 | --- | --- |
 | O-1: confirmations without audible speech; only one of four "Düzenle" stops confirmed by ear | **Open.** The silent confirmation was not reported in the six traced Piper confirmations, and "Düzenle" and "Durdur" each stopped the sound once. That is too few runs, with short audio and another engine, to explain or close the original observation. |
-| O-2: a sound that matched no page speech call | **Open.** Not specifically rechecked. |
+| O-2: a sound that matched no page speech call | **Not observed again; open.** No unexpected sound in the service-off check of 17 December 2026 (below). No browser request record was captured, the original source was never identified and the engine has changed. |
 
 ## Handover
 
 - **State:** SB-71 client in review. It needs the SB-70 service ([PR #74](https://github.com/signBridge-FinalProject/signBridge/pull/74)); **merge SB-70 first**, because this change removes the browser voice.
 - **Run:** start the service as in the SB-70 document, then `npm run build` and `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` in `frontend/`.
+- **Servers:** the service and preview were stopped on 16 December 2026 at 22:33. Both were started again on 17 December; the service was then stopped with Ctrl+C and the preview was left running at that time. The SB-70 worktree, the private environment and the voice files were kept.
 - **Old cached build:** the service worker serves the previous shell until every tab of the origin is closed. An earlier listening session reached no Piper request for this likely reason (not confirmed) and is not counted. Check the on-screen notice mentions the local speech service before a test.
 - **Left to do:**
-  - Repeat on the presentation computer.
+  - Confirm the final presentation computer; repeat the checks there if it is a different one.
   - Stop checks with long audio and during preparation; a newer confirmation by hand where possible.
   - Real-service `loading` and `failed` states.
-  - Agree the three time limits (Emir and Yasmin).
   - Recheck O-1 and O-2 following the SB-58 protocol.
