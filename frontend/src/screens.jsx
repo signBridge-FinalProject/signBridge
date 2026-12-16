@@ -7,7 +7,8 @@ import { CapturePanel } from './recognition/CapturePanel'
 // SB-55: static screen shells for the entry flow (MF1) and the conversation layouts (MF10).
 // Nothing here opens the camera or microphone, recognises signs, or calls a server.
 // All words and signs shown are placeholders, labelled as such on screen.
-// SB-59: the two-way screen is the exception for speech. It speaks a typed sentence after explicit confirmation.
+// SB-59, SB-71: the two-way screen is the exception. After explicit confirmation it sends a typed sentence
+// to the local Piper service and plays the returned audio.
 
 export const MODES = [
   { to: '/isaretten-sese', title: 'İşaretten sese', description: 'İşaret dilini Türkçe cümleye çevirin.', Icon: Hand },
@@ -152,7 +153,7 @@ export function VoiceToSign() {
 }
 
 const TWO_WAY_NOTICE = (
-  <span><strong>Yerleşim örneği.</strong> Bu sürümde kamera, mikrofon, işaret tanıma veya sunucu bağlantısı yoktur. Kamera, mikrofon, tanınan işaret ve konuşma metni alanları yer tutucudur. Yalnızca aşağıda yazıp onayladığınız cümle, cihazınızdaki yerel Türkçe sesle seslendirilir.</span>
+  <span><strong>Yerleşim örneği.</strong> Bu sürümde kamera, mikrofon veya işaret tanıma yoktur. Kamera, mikrofon, tanınan işaret ve konuşma metni alanları yer tutucudur. Yalnızca aşağıda yazıp onayladığınız cümle, bu bilgisayarda çalışan yerel ses servisine gönderilir ve seslendirilir.</span>
 )
 
 export function TwoWay() {
