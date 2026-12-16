@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Bookmark, Camera, Hand, Info, Mic, MessagesSquare, UserRound } from 'lucide-react'
 import { Link } from 'react-router'
 import { SpeakPanel } from './SpeakPanel'
+import { CapturePanel } from './recognition/CapturePanel'
 
 // SB-55: static screen shells for the entry flow (MF1) and the conversation layouts (MF10).
 // Nothing here opens the camera or microphone, recognises signs, or calls a server.
@@ -184,6 +185,22 @@ export function TwoWay() {
           <li><strong>Duyan kişi:</strong> Örnek cümle 2.</li>
         </ol>
       </section>
+    </Screen>
+  )
+}
+
+// SB-85: an internal harness for the capture panel, reachable only by direct URL
+// (not listed in MODES/Home and not linked from any other screen). It exercises
+// camera/local-video capture and browser landmark extraction on their own, ahead
+// of SB-77 wiring the panel into a real conversation screen.
+export function CaptureHarness() {
+  return (
+    <Screen
+      title="SB-85 yakalama testi (dahili)"
+      lead="Bu ekran yalnızca SB-85'in kamera/yerel video yakalama ve öznitelik çıkarımını test etmek içindir. İşaret tanıma yapmaz ve demo akışının bir parçası değildir."
+      notice={<span><strong>Dahili test ekranı.</strong> Kamera görüntüsü kaydedilmez veya gönderilmez.</span>}
+    >
+      <CapturePanel />
     </Screen>
   )
 }
