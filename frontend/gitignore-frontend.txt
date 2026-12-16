@@ -1,9 +1,0 @@
-node_modules/
-dist/
-.env
-.env.*
-
-# SB-85: the MediaPipe model and WASM runtime are fetched or copied locally for the
-# capture panel (same approach as the SB-57 benchmark) and are not committed.
-public/models/
-public/wasm/
