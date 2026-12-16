@@ -68,6 +68,29 @@ function stopTracks(stream) {
 }
 
 /**
+ * Without `requestVideoFrameCallback`, `requestAnimationFrame` can fire more often
+ * than the video actually presents a new decoded picture (for example a 30 FPS clip
+ * under a 60+ Hz display). Processing the same picture twice would inflate the
+ * reported FPS and could let a clip shorter than `MIN_FRAMES` pass the minimum on
+ * duplicate samples alone (a review finding). This gate is a best-effort signal, not
+ * a guarantee every call maps to a distinct decoded frame — `videoElement.currentTime`
+ * is not specified to be quantised to decode boundaries — but it is the same
+ * approach used before `requestVideoFrameCallback` existed, and is only used when
+ * that API (which IS exact) is unavailable. Exported so the gating decision itself
+ * is unit-testable without a real video element (AC-3, AC-5).
+ */
+export function createFallbackFrameGate() {
+  let lastVideoTime = -1
+  return {
+    isNewFrame(videoTime) {
+      if (videoTime === lastVideoTime) return false
+      lastVideoTime = videoTime
+      return true
+    },
+  }
+}
+
+/**
  * Creates one landmark engine. A fresh engine should be created per screen/session;
  * call dispose() when the screen using it unmounts so the camera and the landmarker
  * are released.
@@ -140,6 +163,23 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
     loopHandle = null
   }
 
+  /**
+   * Releases `acquired` (a stream this call just obtained) and, only if the shared
+   * `stream`/`el.srcObject` still refer to it, clears those too. A stale call must
+   * stop its own tracks either way, but must never touch a newer call's stream or
+   * video-element state — a review finding: a late cleanup here was clearing
+   * `el.srcObject` (and the shared `stream` reference) unconditionally, which could
+   * wipe out a newer, still-valid camera stream that a different open already
+   * attached to the same element while this one was in flight.
+   */
+  function releaseStaleCamera(acquired, el) {
+    stopTracks(acquired)
+    if (stream === acquired) {
+      stream = null
+      if (el) el.srcObject = null
+    }
+  }
+
   /** Opens the camera into videoEl. Returns { ok: true } or { ok: false, reason }. */
   async function openCamera(el) {
     closeLocalVideo()
@@ -160,7 +200,7 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
       return { ok: false, reason: describeOpenError(error) }
     }
     if (isStale(myGeneration)) {
-      stopTracks(acquired) // the screen was left, or a different source was chosen, while permission was pending
+      stopTracks(acquired) // never attached; the screen was left, or a different source was chosen, while permission was pending
       return { ok: false, reason: 'cancelled' }
     }
     stream = acquired
@@ -168,22 +208,16 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
     try {
       await el.play()
     } catch (error) {
-      stopTracks(acquired)
-      stream = null
-      el.srcObject = null
+      releaseStaleCamera(acquired, el)
       return { ok: false, reason: describeOpenError(error) }
     }
     if (isStale(myGeneration)) {
-      stopTracks(acquired)
-      stream = null
-      el.srcObject = null
+      releaseStaleCamera(acquired, el)
       return { ok: false, reason: 'cancelled' }
     }
     if (!el.videoWidth) await new Promise((resolve) => el.addEventListener('loadeddata', resolve, { once: true }))
     if (isStale(myGeneration)) {
-      stopTracks(acquired)
-      stream = null
-      el.srcObject = null
+      releaseStaleCamera(acquired, el)
       return { ok: false, reason: 'cancelled' }
     }
     return { ok: true }
@@ -204,9 +238,25 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
       return { ok: false, reason: 'invalid-file' }
     }
     videoEl = el
-    objectUrl = URL.createObjectURL(file)
+    const myObjectUrl = URL.createObjectURL(file)
+    objectUrl = myObjectUrl
     el.srcObject = null
-    el.src = objectUrl
+    el.src = myObjectUrl
+
+    // Releases this call's own object URL (always; nobody else can reference it) and,
+    // only if the shared `objectUrl`/`el.src` still refer to it, clears those too. A
+    // review finding: calling the shared closeLocalVideo() here could revoke a newer
+    // call's object URL and reset `el.src` out from under it, if a second file was
+    // opened while this one was still waiting on "loadedmetadata".
+    function releaseStaleVideo() {
+      URL.revokeObjectURL(myObjectUrl)
+      if (objectUrl === myObjectUrl) {
+        objectUrl = null
+        el.pause?.()
+        el.src = ''
+      }
+    }
+
     try {
       await new Promise((resolve, reject) => {
         function cleanup() {
@@ -219,11 +269,11 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
         el.addEventListener('error', onError, { once: true })
       })
     } catch {
-      closeLocalVideo()
+      releaseStaleVideo()
       return { ok: false, reason: 'invalid-file' }
     }
     if (isStale(myGeneration)) {
-      closeLocalVideo()
+      releaseStaleVideo()
       return { ok: false, reason: 'cancelled' }
     }
     el.pause?.()
@@ -263,6 +313,7 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
     if (isStale(myGeneration)) throw new Error('cancelled')
 
     const useCallback = typeof videoEl.requestVideoFrameCallback === 'function'
+    const fallbackGate = useCallback ? null : createFallbackFrameGate()
     let lastTimestamp = -Infinity
     let stopped = false
     let windowStart = performance.now()
@@ -276,6 +327,12 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
 
     function onVideoFrame() {
       if (stopped) return
+      // AC-3, AC-5: without requestVideoFrameCallback, reject a tick that is not yet a
+      // new decoded picture (a review finding — see createFallbackFrameGate above).
+      if (fallbackGate && !fallbackGate.isNewFrame(videoEl.currentTime)) {
+        schedule()
+        return
+      }
       const begin = performance.now()
       const timestamp = Math.max(begin, lastTimestamp + 1)
       lastTimestamp = timestamp

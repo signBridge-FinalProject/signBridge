@@ -42,6 +42,15 @@ export function CapturePanel() {
   const engineRef = useRef(null)
   const sessionRef = useRef(null)
   const stopLoopRef = useRef(null)
+  // AC-1, AC-6: identifies which open attempt is current. Every action that starts or
+  // abandons an open (openCamera/openFile/startLoop/handleStart/closeSource, and
+  // unmount) bumps this first; any of those functions that resumes after an `await`
+  // checks it before touching React state or the engine again. Without this, a review
+  // finding showed that switching source while getCameraAvailability()/openCamera()/
+  // the model load was still pending could still open the camera for real after the
+  // user had already moved on, and/or overwrite the UI with a stale or misleading
+  // state (a "model error" for what was really just an abandoned, stale open).
+  const epochRef = useRef(0)
   const [source, setSource] = useState('camera') // 'camera' | 'file'
   const [openState, setOpenState] = useState('idle') // idle | opening | loading-model | open | one of OPEN_ERROR_STATES
   const [capture, setCapture] = useState({ phase: 'idle' })
@@ -51,6 +60,7 @@ export function CapturePanel() {
     engineRef.current = createLandmarkEngine()
     sessionRef.current = createCaptureSession({ extractFeatures }, setCapture)
     return () => {
+      epochRef.current += 1
       stopLoopRef.current?.()
       sessionRef.current?.dispose()
       engineRef.current?.dispose()
@@ -60,37 +70,58 @@ export function CapturePanel() {
   // Starts the detect loop and only flips to "open" (which enables Start) once the
   // model has actually finished loading — never while loading-model is still pending
   // (AC-1), and never if the model fails to load or the open was abandoned meanwhile.
-  async function startLoop({ onEnded, onDisconnected } = {}) {
+  async function startLoop(myEpoch, { onEnded, onDisconnected } = {}) {
     setOpenState('loading-model')
+    let stop
     try {
-      stopLoopRef.current = await engineRef.current.run({
+      stop = await engineRef.current.run({
         onFrame: (res, ts) => sessionRef.current.pushFrame(res, ts),
         onFps: setFps,
         onEnded,
-        onDisconnected: () => { setOpenState('camera-disconnected'); onDisconnected?.() },
+        onDisconnected: () => {
+          if (epochRef.current === myEpoch) { setOpenState('camera-disconnected'); onDisconnected?.() }
+        },
       })
     } catch {
-      setOpenState('model-error')
+      // A throw here can be a real model-load failure, or just this open being stale
+      // (the engine's own generation check inside run()/loadLandmarker()). Only the
+      // former is still relevant if the user has moved on; silently drop the latter.
+      if (epochRef.current === myEpoch) setOpenState('model-error')
       return
     }
+    if (epochRef.current !== myEpoch) { stop(); return } // abandoned while the model was loading
+    stopLoopRef.current = stop
     setOpenState('open')
   }
 
   async function openCamera() {
+    epochRef.current += 1
+    const myEpoch = epochRef.current
     setOpenState('opening')
     const availability = await getCameraAvailability()
+    if (epochRef.current !== myEpoch) return // switched source while the availability check was pending
     if (availability === 'unsupported') { setOpenState('unsupported'); return }
     const result = await engineRef.current.openCamera(videoRef.current)
+    if (epochRef.current !== myEpoch) {
+      if (result.ok) engineRef.current.closeCamera() // opened for real after the user switched away; close it again
+      return
+    }
     if (!result.ok) { setOpenState(result.reason); return }
-    await startLoop()
+    await startLoop(myEpoch)
   }
 
   async function openFile(file) {
     if (!file) return
+    epochRef.current += 1
+    const myEpoch = epochRef.current
     setOpenState('opening')
     const result = await engineRef.current.openLocalVideo(videoRef.current, file)
+    if (epochRef.current !== myEpoch) {
+      if (result.ok) engineRef.current.closeLocalVideo()
+      return
+    }
     if (!result.ok) { setOpenState(result.reason); return }
-    await startLoop({
+    await startLoop(myEpoch, {
       onEnded: () => {
         if (sessionRef.current.getState().phase === 'capturing') sessionRef.current.finish()
       },
@@ -100,14 +131,17 @@ export function CapturePanel() {
   // AC-2: for a local video, Start rewinds to frame 0 and plays from there, so a
   // clip that already ran out while the panel was opening can always be replayed.
   async function handleStart() {
+    const myEpoch = epochRef.current
     if (source === 'file') {
       const played = await engineRef.current.playLocalVideo()
+      if (epochRef.current !== myEpoch) return
       if (!played.ok) { setOpenState(played.reason); return }
     }
     sessionRef.current.start()
   }
 
   function closeSource() {
+    epochRef.current += 1
     stopLoopRef.current?.()
     stopLoopRef.current = null
     engineRef.current.closeCamera()
@@ -139,10 +173,14 @@ export function CapturePanel() {
         <button type="button" className="button primary" onClick={openCamera}>Kamerayı aç</button>
       )}
       {source === 'file' && openState === 'idle' && (
-        <label className="button primary">
+        // `hidden` removes an element from the tab order entirely, so "Video seç" could
+        // not be reached or activated by keyboard (a review finding). The input stays
+        // in the DOM and focusable, only visually hidden (see .file-label in
+        // styles.css), with the label showing a focus ring via :focus-within.
+        <label className="button primary file-label">
           <FileVideo aria-hidden="true" style={{ marginRight: '.4rem' }} />
           Video seç
-          <input type="file" accept="video/*" hidden
+          <input type="file" accept="video/*"
             onChange={(e) => openFile(e.target.files?.[0])} />
         </label>
       )}
