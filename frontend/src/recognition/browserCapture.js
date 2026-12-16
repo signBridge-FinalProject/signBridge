@@ -4,8 +4,15 @@
 // stores, copies, or sends a camera frame, an image, or a recording anywhere
 // (AC-4). The model and WASM runtime are served from this app's own origin
 // (public/models, public/wasm — see scripts/fetch-model.mjs and
-// scripts/prepare-assets.mjs), the same approach as the SB-57 benchmark, so
-// running a capture makes no network request beyond that one-time local load.
+// scripts/prepare-assets.mjs), the same approach as the SB-57 benchmark, so this
+// module makes no network request of its own beyond that one-time local load.
+//
+// AC-4 note: @mediapipe/tasks-vision (the library itself, not this module) sends
+// its own usage/performance telemetry to a Google endpoint roughly once a minute
+// while a HolisticLandmarker is open, per its package Privacy Notice. No camera
+// image, landmark, or feature vector is included in that call — see
+// docs/frontend/SB-85_Capture.md section 4 for how to verify this and the policy
+// decision on it.
 //
 // Mirroring: this module never mirrors, flips, or swaps the landmark coordinates
 // it reports (SB-72 section 6 — the feature contract assumes unmirrored MediaPipe
@@ -56,10 +63,20 @@ function describeOpenError(error) {
   return 'error'
 }
 
+function stopTracks(stream) {
+  stream?.getTracks().forEach((track) => track.stop())
+}
+
 /**
  * Creates one landmark engine. A fresh engine should be created per screen/session;
  * call dispose() when the screen using it unmounts so the camera and the landmarker
  * are released.
+ *
+ * AC-6: every async step below re-checks `disposed` and the open "generation" after
+ * each await. dispose(), closeCamera(), and closeLocalVideo() all advance the
+ * generation, so a getUserMedia()/model-load/play() that resolves after the screen
+ * was left, or after the user switched source while opening, is recognised as stale
+ * and torn down immediately instead of being attached to the engine.
  */
 export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
   let landmarker = null
@@ -67,32 +84,55 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
   let objectUrl = null
   let loopHandle = null
   let videoEl = null
+  let disposed = false
+  let openGeneration = 0
 
-  async function loadLandmarker() {
+  function currentGeneration() {
+    return openGeneration
+  }
+
+  function isStale(myGeneration) {
+    return disposed || myGeneration !== openGeneration
+  }
+
+  async function loadLandmarker(myGeneration) {
     if (landmarker) return landmarker
     const response = await fetch(MODEL_URL)
+    if (isStale(myGeneration)) throw new Error('cancelled')
     const buffer = await response.arrayBuffer()
+    if (isStale(myGeneration)) throw new Error('cancelled')
     if (!response.ok || !looksLikeModelBundle(new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength)))) {
       throw new Error('Model file not found. Run "npm run fetch-model" and reload.')
     }
     const vision = await FilesetResolver.forVisionTasks(WASM_URL)
-    landmarker = await HolisticLandmarker.createFromOptions(vision, {
+    if (isStale(myGeneration)) throw new Error('cancelled')
+    const created = await HolisticLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetBuffer: new Uint8Array(buffer), delegate },
       ...LANDMARKER_OPTIONS,
     })
+    if (isStale(myGeneration)) {
+      created.close()
+      throw new Error('cancelled')
+    }
+    landmarker = created
     return landmarker
   }
 
   function closeCamera() {
-    stream?.getTracks().forEach((track) => track.stop())
+    openGeneration += 1
+    stopTracks(stream)
     stream = null
     if (videoEl) videoEl.srcObject = null
   }
 
   function closeLocalVideo() {
+    openGeneration += 1
     if (objectUrl) URL.revokeObjectURL(objectUrl)
     objectUrl = null
-    if (videoEl) videoEl.src = ''
+    if (videoEl) {
+      videoEl.pause?.()
+      videoEl.src = ''
+    }
   }
 
   function stopLoop() {
@@ -103,10 +143,12 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
   /** Opens the camera into videoEl. Returns { ok: true } or { ok: false, reason }. */
   async function openCamera(el) {
     closeLocalVideo()
-    closeCamera()
+    closeCamera() // also advances the generation, invalidating any open already in flight
+    const myGeneration = currentGeneration()
     videoEl = el
+    let acquired
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      acquired = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
           width: { ideal: REQUESTED_CAMERA.width },
@@ -117,16 +159,47 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
     } catch (error) {
       return { ok: false, reason: describeOpenError(error) }
     }
+    if (isStale(myGeneration)) {
+      stopTracks(acquired) // the screen was left, or a different source was chosen, while permission was pending
+      return { ok: false, reason: 'cancelled' }
+    }
+    stream = acquired
     el.srcObject = stream
-    await el.play()
+    try {
+      await el.play()
+    } catch (error) {
+      stopTracks(acquired)
+      stream = null
+      el.srcObject = null
+      return { ok: false, reason: describeOpenError(error) }
+    }
+    if (isStale(myGeneration)) {
+      stopTracks(acquired)
+      stream = null
+      el.srcObject = null
+      return { ok: false, reason: 'cancelled' }
+    }
     if (!el.videoWidth) await new Promise((resolve) => el.addEventListener('loadeddata', resolve, { once: true }))
+    if (isStale(myGeneration)) {
+      stopTracks(acquired)
+      stream = null
+      el.srcObject = null
+      return { ok: false, reason: 'cancelled' }
+    }
     return { ok: true }
   }
 
-  /** Opens a local video file into videoEl for AC-2 (same extraction path as the camera). */
+  /**
+   * Opens a local video file into videoEl for AC-2 (same extraction path as the
+   * camera). The video is loaded but left paused at frame 0: playback only starts
+   * when playLocalVideo() is called (CapturePanel calls it on "Başla"), so a short
+   * clip can never finish before the user has pressed Start.
+   */
   async function openLocalVideo(el, file) {
     stopLoop()
     closeCamera()
+    closeLocalVideo() // advances the generation again, invalidating any open already in flight
+    const myGeneration = currentGeneration()
     if (!(file instanceof Blob) || !/^video\//.test(file.type || '')) {
       return { ok: false, reason: 'invalid-file' }
     }
@@ -135,24 +208,60 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
     el.srcObject = null
     el.src = objectUrl
     try {
-      await el.play()
+      await new Promise((resolve, reject) => {
+        function cleanup() {
+          el.removeEventListener('loadedmetadata', onLoaded)
+          el.removeEventListener('error', onError)
+        }
+        function onLoaded() { cleanup(); resolve() }
+        function onError() { cleanup(); reject(new Error('invalid-file')) }
+        el.addEventListener('loadedmetadata', onLoaded, { once: true })
+        el.addEventListener('error', onError, { once: true })
+      })
     } catch {
       closeLocalVideo()
       return { ok: false, reason: 'invalid-file' }
     }
+    if (isStale(myGeneration)) {
+      closeLocalVideo()
+      return { ok: false, reason: 'cancelled' }
+    }
+    el.pause?.()
+    el.currentTime = 0
+    return { ok: true }
+  }
+
+  /** Rewinds to frame 0 and starts playback of an already-opened local video. */
+  async function playLocalVideo() {
+    if (!videoEl || !objectUrl) return { ok: false, reason: 'invalid-file' }
+    const myGeneration = currentGeneration()
+    try {
+      videoEl.currentTime = 0
+      await videoEl.play()
+    } catch {
+      return { ok: false, reason: 'invalid-file' }
+    }
+    if (isStale(myGeneration)) return { ok: false, reason: 'cancelled' }
     return { ok: true }
   }
 
   /**
    * Starts the continuous detect loop on the open video element. Calls onFrame(result,
    * timestampMs) for every processed frame — timestampMs strictly increases, matching
-   * the SB-57 benchmark loop's own clock — and onFps(fps) roughly once a second. Returns
-   * a stop() function. Only one loop may run per engine; starting a new one stops the
-   * previous one first.
+   * the SB-57 benchmark loop's own clock — and onFps(fps) roughly once a second.
+   * onEnded() fires once when the open video (camera or file) ends; this is how a
+   * local-video capture finishes itself at end of clip (AC-2). onDisconnected() fires
+   * once if an open camera track ends on its own (device unplugged or revoked)
+   * (AC-1). Only one loop may run per engine; starting a new one stops the previous
+   * one first. Throws if the model fails to load, or if the open was abandoned
+   * (dispose()/closeCamera()/closeLocalVideo() called) while the model was loading.
    */
-  async function run({ onFrame, onFps = () => {} }) {
+  async function run({ onFrame, onFps = () => {}, onEnded, onDisconnected }) {
     stopLoop()
-    const active = await loadLandmarker()
+    const myGeneration = currentGeneration()
+    const active = await loadLandmarker(myGeneration) // throws 'cancelled' or a model-load error
+    if (isStale(myGeneration)) throw new Error('cancelled')
+
     const useCallback = typeof videoEl.requestVideoFrameCallback === 'function'
     let lastTimestamp = -Infinity
     let stopped = false
@@ -188,12 +297,27 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
       schedule()
     }
 
+    function handleVideoEnded() { onEnded?.() }
+    const track = stream?.getVideoTracks?.()[0]
+    function handleTrackEnded() { stopLoop(); onDisconnected?.() }
+
+    videoEl.addEventListener('ended', handleVideoEnded)
+    track?.addEventListener('ended', handleTrackEnded)
+
     schedule()
-    loopHandle = { stop: () => { stopped = true } }
+    loopHandle = {
+      stop: () => {
+        stopped = true
+        videoEl?.removeEventListener('ended', handleVideoEnded)
+        track?.removeEventListener('ended', handleTrackEnded)
+      },
+    }
     return () => stopLoop()
   }
 
   function dispose() {
+    disposed = true
+    openGeneration += 1
     stopLoop()
     closeCamera()
     closeLocalVideo()
@@ -201,5 +325,5 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
     landmarker = null
   }
 
-  return { openCamera, openLocalVideo, closeCamera, closeLocalVideo, run, stop: stopLoop, dispose }
+  return { openCamera, openLocalVideo, playLocalVideo, closeCamera, closeLocalVideo, run, stop: stopLoop, dispose }
 }

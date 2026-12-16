@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createCaptureSession, MIN_FRAMES, MAX_FRAMES } from './captureSession.js'
+import { createCaptureSession, hasEnoughDetection, MIN_FRAMES, MAX_FRAMES } from './captureSession.js'
 
-function frame(i = 0) {
-  return { poseLandmarks: [], leftHandLandmarks: [], rightHandLandmarks: [], i }
+// By default this frame carries a detected pose, like a real capture of a person
+// signing (frameHasDetection()/hasEnoughDetection() look at presence, not content).
+// Pass { detected: false } for AC-5 tests of an empty/off-camera clip.
+function frame(i = 0, { detected = true } = {}) {
+  return {
+    poseLandmarks: detected ? [[]] : [],
+    leftHandLandmarks: [],
+    rightHandLandmarks: [],
+    i,
+  }
 }
 
 function stubExtractor(result = new Float32Array(4)) {
@@ -146,4 +154,55 @@ test('constructing without an extractFeatures function fails fast', () => {
 test('an invalid minFrames/maxFrames combination fails fast', () => {
   assert.throws(() => createCaptureSession({ extractFeatures: stubExtractor(), minFrames: 0 }), RangeError)
   assert.throws(() => createCaptureSession({ extractFeatures: stubExtractor(), minFrames: 10, maxFrames: 5 }), RangeError)
+})
+
+test('an isUsable that is not a function fails fast', () => {
+  assert.throws(() => createCaptureSession({ extractFeatures: stubExtractor(), isUsable: 'nope' }), TypeError)
+})
+
+// AC-5: features.js intentionally does not throw for missing pose/hand detections
+// (SB-72's own fallback), so the session-level usability check is what must catch a
+// clip where nothing was ever detected, before extractFeatures() is even called.
+test('a capture with no detected pose or hand requests a retry and never reaches extractFeatures (AC-5)', () => {
+  const extractFeatures = stubExtractor()
+  const session = createCaptureSession({ extractFeatures, minFrames: 3 }, () => {})
+  session.start()
+  session.pushFrame(frame(0, { detected: false }), 10)
+  session.pushFrame(frame(1, { detected: false }), 20)
+  session.pushFrame(frame(2, { detected: false }), 30)
+  const state = session.finish()
+  assert.equal(state.phase, 'retry')
+  assert.equal(state.reason, 'invalid')
+  assert.equal(extractFeatures.calls.length, 0)
+})
+
+test('a capture where at least half the frames show detection is still usable (AC-5)', () => {
+  const extractFeatures = stubExtractor()
+  const session = createCaptureSession({ extractFeatures, minFrames: 2 }, () => {})
+  session.start()
+  session.pushFrame(frame(0, { detected: true }), 10)
+  session.pushFrame(frame(1, { detected: false }), 20)
+  const state = session.finish()
+  assert.equal(state.phase, 'done')
+  assert.equal(extractFeatures.calls.length, 1)
+})
+
+test('hasEnoughDetection is false for an empty clip and for one below the default fraction', () => {
+  assert.equal(hasEnoughDetection([]), false)
+  assert.equal(hasEnoughDetection([frame(0, { detected: false }), frame(1, { detected: false }), frame(2, { detected: true })]), false)
+  assert.equal(hasEnoughDetection([frame(0, { detected: true }), frame(1, { detected: false })]), true)
+})
+
+test('a custom isUsable overrides the default detection check', () => {
+  const extractFeatures = stubExtractor()
+  const calls = []
+  const isUsable = (frames) => { calls.push(frames.length); return false }
+  const session = createCaptureSession({ extractFeatures, isUsable, minFrames: 1 }, () => {})
+  session.start()
+  session.pushFrame(frame(0, { detected: true }), 10)
+  const state = session.finish()
+  assert.equal(state.phase, 'retry')
+  assert.equal(state.reason, 'invalid')
+  assert.deepEqual(calls, [1])
+  assert.equal(extractFeatures.calls.length, 0)
 })

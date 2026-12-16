@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, FileVideo, Info } from 'lucide-react'
 import { createCaptureSession } from './captureSession'
-import { createLandmarkEngine } from './browserCapture'
+import { createLandmarkEngine, getCameraAvailability } from './browserCapture'
 import { extractFeatures } from './features'
 
 // SB-85: bounded single-sign capture, camera or local video, with browser landmark
@@ -22,13 +22,28 @@ const RETRY_MESSAGE = {
   invalid: 'Bu yakalama kullanılamadı (el veya poz izlenemedi). Kameraya göre konumunuzu düzeltip tekrar deneyin.',
 }
 
+// AC-1: every way opening or running the engine can fail gets its own message and a
+// way back to "idle" (closeSource), instead of a silent "error" state with no path
+// forward.
+const OPEN_ERROR_MESSAGE = {
+  denied: 'Kamera izni reddedildi. Tarayıcı site ayarlarından izin verip tekrar deneyin.',
+  'no-camera': 'Bu cihazda kamera bulunamadı.',
+  'camera-busy': 'Kamera başka bir uygulama tarafından kullanılıyor.',
+  'invalid-file': 'Bu dosya video olarak açılamadı.',
+  unsupported: 'Bu tarayıcı veya bağlam (https olmayan bir adres) kamerayı desteklemiyor.',
+  'model-error': 'Tanıma modeli yüklenemedi. "npm run fetch-model" komutunu çalıştırıp sayfayı yenileyin.',
+  'camera-disconnected': 'Kamera bağlantısı kesildi.',
+  error: 'Kamera açılırken beklenmeyen bir hata oluştu.',
+}
+const OPEN_ERROR_STATES = Object.keys(OPEN_ERROR_MESSAGE)
+
 export function CapturePanel() {
   const videoRef = useRef(null)
   const engineRef = useRef(null)
   const sessionRef = useRef(null)
   const stopLoopRef = useRef(null)
   const [source, setSource] = useState('camera') // 'camera' | 'file'
-  const [openState, setOpenState] = useState('idle') // idle | opening | open | reason string
+  const [openState, setOpenState] = useState('idle') // idle | opening | loading-model | open | one of OPEN_ERROR_STATES
   const [capture, setCapture] = useState({ phase: 'idle' })
   const [fps, setFps] = useState(null)
 
@@ -42,15 +57,32 @@ export function CapturePanel() {
     }
   }, [])
 
+  // Starts the detect loop and only flips to "open" (which enables Start) once the
+  // model has actually finished loading — never while loading-model is still pending
+  // (AC-1), and never if the model fails to load or the open was abandoned meanwhile.
+  async function startLoop({ onEnded, onDisconnected } = {}) {
+    setOpenState('loading-model')
+    try {
+      stopLoopRef.current = await engineRef.current.run({
+        onFrame: (res, ts) => sessionRef.current.pushFrame(res, ts),
+        onFps: setFps,
+        onEnded,
+        onDisconnected: () => { setOpenState('camera-disconnected'); onDisconnected?.() },
+      })
+    } catch {
+      setOpenState('model-error')
+      return
+    }
+    setOpenState('open')
+  }
+
   async function openCamera() {
     setOpenState('opening')
+    const availability = await getCameraAvailability()
+    if (availability === 'unsupported') { setOpenState('unsupported'); return }
     const result = await engineRef.current.openCamera(videoRef.current)
     if (!result.ok) { setOpenState(result.reason); return }
-    setOpenState('open')
-    stopLoopRef.current = await engineRef.current.run({
-      onFrame: (res, ts) => sessionRef.current.pushFrame(res, ts),
-      onFps: setFps,
-    })
+    await startLoop()
   }
 
   async function openFile(file) {
@@ -58,14 +90,24 @@ export function CapturePanel() {
     setOpenState('opening')
     const result = await engineRef.current.openLocalVideo(videoRef.current, file)
     if (!result.ok) { setOpenState(result.reason); return }
-    setOpenState('open')
-    stopLoopRef.current = await engineRef.current.run({
-      onFrame: (res, ts) => sessionRef.current.pushFrame(res, ts),
-      onFps: setFps,
+    await startLoop({
+      onEnded: () => {
+        if (sessionRef.current.getState().phase === 'capturing') sessionRef.current.finish()
+      },
     })
   }
 
-  function chooseSource(next) {
+  // AC-2: for a local video, Start rewinds to frame 0 and plays from there, so a
+  // clip that already ran out while the panel was opening can always be replayed.
+  async function handleStart() {
+    if (source === 'file') {
+      const played = await engineRef.current.playLocalVideo()
+      if (!played.ok) { setOpenState(played.reason); return }
+    }
+    sessionRef.current.start()
+  }
+
+  function closeSource() {
     stopLoopRef.current?.()
     stopLoopRef.current = null
     engineRef.current.closeCamera()
@@ -73,6 +115,10 @@ export function CapturePanel() {
     sessionRef.current.reset()
     setFps(null)
     setOpenState('idle')
+  }
+
+  function chooseSource(next) {
+    closeSource()
     setSource(next)
   }
 
@@ -101,10 +147,13 @@ export function CapturePanel() {
         </label>
       )}
       {openState === 'opening' && <p className="status">Açılıyor…</p>}
-      {openState === 'denied' && <p className="status" role="alert">Kamera izni reddedildi. Tarayıcı site ayarlarından izin verip tekrar deneyin.</p>}
-      {openState === 'no-camera' && <p className="status" role="alert">Bu cihazda kamera bulunamadı.</p>}
-      {openState === 'camera-busy' && <p className="status" role="alert">Kamera başka bir uygulama tarafından kullanılıyor.</p>}
-      {openState === 'invalid-file' && <p className="status" role="alert">Bu dosya video olarak açılamadı.</p>}
+      {openState === 'loading-model' && <p className="status">Model yükleniyor…</p>}
+      {OPEN_ERROR_STATES.includes(openState) && (
+        <>
+          <p className="status" role="alert">{OPEN_ERROR_MESSAGE[openState]}</p>
+          <button type="button" className="button primary" onClick={closeSource}>Tekrar dene</button>
+        </>
+      )}
 
       {/* The element itself is never attached to a recorder; it only feeds the live detect loop. */}
       <video ref={videoRef} muted playsInline className="capture-video" style={{ display: ready ? 'block' : 'none' }} />
@@ -113,7 +162,7 @@ export function CapturePanel() {
         <>
           <p className="status" role="status">{fpsLabel(fps)}</p>
           {capture.phase === 'idle' && (
-            <button type="button" className="button primary" onClick={() => sessionRef.current.start()}>Başla</button>
+            <button type="button" className="button primary" onClick={handleStart}>Başla</button>
           )}
           {capturing && (
             <>
@@ -136,6 +185,9 @@ export function CapturePanel() {
               <button type="button" className="button primary" onClick={() => sessionRef.current.reset()}>Yeni yakalama</button>
             </>
           )}
+          <button type="button" className="button" onClick={closeSource}>
+            {source === 'camera' ? 'Kamerayı kapat' : 'Videoyu kapat'}
+          </button>
         </>
       )}
 
