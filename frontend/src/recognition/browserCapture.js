@@ -369,7 +369,22 @@ export function createLandmarkEngine({ delegate = 'GPU' } = {}) {
         track?.removeEventListener('ended', handleTrackEnded)
       },
     }
-    return () => stopLoop()
+    // A review finding (YasminMlgr): the returned stop callback used to call the
+    // shared stopLoop() unconditionally. If the caller held onto a stale callback
+    // from an earlier, since-abandoned run() (CapturePanel.jsx's startLoop() does
+    // this deliberately — see its own epoch check right after this call resolves)
+    // and invoked it *after* a newer run() had already replaced loopHandle with a
+    // new loop, calling it stopped that newer loop instead of doing nothing: by
+    // then there was nothing of this call's own left to stop (a newer run() always
+    // stops the previous loop itself, as the first line of this function does).
+    // Capturing this call's own loopHandle and checking identity before calling
+    // stopLoop() makes a stale stop callback a no-op once a newer loop has taken
+    // over, the same ownership-before-shared-mutation pattern already used by
+    // releaseStaleCamera()/releaseStaleVideo() above.
+    const myLoopHandle = loopHandle
+    return () => {
+      if (loopHandle === myLoopHandle) stopLoop()
+    }
   }
 
   function dispose() {
