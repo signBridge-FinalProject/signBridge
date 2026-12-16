@@ -221,8 +221,10 @@ capture panel itself — inside the real application, with React, routing, and
 `extractFeatures()` also running. The two numbers are not the same measurement.
 
 - **Tester/date:** Barış Hansu, 16 December 2026.
-- **Device/OS/browser:** MacBook Air (Apple M4), Chrome, `npm run build` +
-  `npm run preview` (production build, not `npm run dev`).
+- **Tested revision:** commit `56f8b69` (the device checks below predate the
+  `loopHandle`-ownership fix in a later commit — see section 6's note on that).
+- **Device/OS/browser:** MacBook Air (Apple M4), Chrome Version 159.0.8154.59,
+  `npm run build` + `npm run preview` (production build, not `npm run dev`).
 - **Delegate (GPU/CPU):** not explicitly read out from the `HolisticLandmarker`
   options/logs on this run; MediaPipe's default on this platform/browser is GPU.
   Noted as a gap, not assumed.
@@ -235,9 +237,27 @@ capture panel itself — inside the real application, with React, routing, and
 
 ## 6. Device verification (AC-1, AC-2, AC-4) — done, with noted gaps
 
-Run on a MacBook Air (Apple M4), Chrome, by Barış Hansu on 16 December 2026, against
-the production build (`npm run build` + `npm run preview`):
+Run on a MacBook Air (Apple M4), Chrome Version 159.0.8154.59, by Barış Hansu on 16
+December 2026, against commit `56f8b69` of the production build (`npm run build` +
+`npm run preview`):
 
+- **Note on the `loopHandle`-ownership fix (`YasminMlgr`'s re-review).** A later
+  commit fixes a bug `YasminMlgr` found by exercising `run()` against a stubbed
+  browser/MediaPipe boundary: the stop callback `run()` returns used to call the
+  *shared* `stopLoop()` unconditionally, so a stale callback invoked after a newer
+  loop had already taken over (the same stale-vs-current ownership question as the
+  stream/object-URL fixes above, just for the detect loop itself) stopped that newer
+  loop instead of doing nothing. The fix captures the call's own `loopHandle` and
+  checks identity before calling `stopLoop()` — same pattern as
+  `releaseStaleCamera()`/`releaseStaleVideo()`. No dedicated regression test is
+  committed for it: reproducing it needs the same kind of DOM/MediaPipe stub
+  harness `YasminMlgr`/`emirersan2135` have each built informally for their own
+  reviews, which does not exist in this repo (this module's own real detect-loop
+  behaviour is reviewed by code reasoning and real-device use, not a committed unit
+  test, for the same reason `run()` as a whole is — see the note at the end of
+  section 4). Flagged honestly as a gap rather than claimed as tested; happy to
+  build a committed stub harness if the team wants one, time permitting before
+  SB-77.
 - **Camera path.** Permission granted: camera opens and streams normally. Permission
   denied: camera closed/did not open, with the expected message. "Kamerayı kapat"
   confirmed to actually turn the camera off (not just hide the UI). No-camera,
