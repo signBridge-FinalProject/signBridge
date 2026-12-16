@@ -17,13 +17,16 @@ MANIFEST_FIELDS = ("attempt_index", "participant_code", "true_class", "condition
 CONDITION_FIELDS = {"camera", "resolution", "frame_rate_fps", "lighting", "background",
                     "distance_cm", "camera_position"}
 ALLOWED_CONDITIONS = {
-    "camera": {"built_in", "external"},
-    "lighting": {"normal", "dim", "bright", "mixed"},
-    "background": {"plain", "cluttered"},
-    "camera_position": {"eye_level", "above", "below"},
+    "camera": {"built_in", "external", "unknown"},
+    "lighting": {"normal", "dim", "bright", "mixed", "unknown"},
+    "background": {"plain", "cluttered", "unknown"},
+    "camera_position": {"eye_level", "above", "below", "unknown"},
 }
 CSV_FIELDS = ("participant_code", "class_id", "sign", "attempts", "correct", "incorrect",
-              "failed", "accuracy", "minimum_10_attempts_met", "proposed_7_of_10_target_met")
+              "failed", "incorrect_predictions", "accuracy", "pose_never_detected", "hand_never_detected",
+              "warning_attempts", "mean_pose_detection_pct", "mean_hand_detection_pct",
+              "minimum_one_attempt_per_sign_met",
+              "proposed_7_of_10_target_evaluable", "proposed_7_of_10_target_met")
 
 
 def load_manifest(path):
@@ -69,11 +72,14 @@ def _validate_condition(code, values):
 
 
 def _validate_resolution(code, resolution):
-    if not isinstance(resolution, str) or not re.fullmatch(r"\d{3,5}x\d{3,5}", resolution):
+    if resolution != "unknown" and (
+            not isinstance(resolution, str) or not re.fullmatch(r"\d{3,5}x\d{3,5}", resolution)):
         raise ValueError(f"{code}: resolution must look like 1280x720")
 
 
 def _validate_numeric_condition(code, field, value, minimum, maximum):
+    if value == "unknown":
+        return
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not minimum <= value <= maximum:
         raise ValueError(f"{code}: {field} must be between {minimum} and {maximum}")
 
@@ -106,7 +112,12 @@ def load_anonymised_results(path, expected_indices):
 
 
 def _counts():
-    return {"attempts": 0, "correct": 0, "incorrect": 0, "failed": 0}
+    return {
+        "attempts": 0, "correct": 0, "incorrect": 0, "failed": 0,
+        "pose_never_detected": 0, "hand_never_detected": 0, "warning_attempts": 0,
+        "_pose_pct_sum": 0.0, "_hand_pct_sum": 0.0, "_coverage_attempts": 0,
+        "_incorrect_predictions": {},
+    }
 
 
 def _initialize_cells(participants, condition_codes):
@@ -126,6 +137,19 @@ def _record_attempt(cells, row, entry):
         counts["correct"] += 1
     else:
         counts["incorrect"] += 1
+        predicted_key = str(predicted)
+        counts["_incorrect_predictions"][predicted_key] = (
+            counts["_incorrect_predictions"].get(predicted_key, 0) + 1)
+    if entry.get("status") == "ok":
+        pose_pct = entry.get("pose_pct")
+        hand_pct = entry.get("hand_pct")
+        if isinstance(pose_pct, (int, float)) and isinstance(hand_pct, (int, float)):
+            counts["_pose_pct_sum"] += float(pose_pct)
+            counts["_hand_pct_sum"] += float(hand_pct)
+            counts["_coverage_attempts"] += 1
+            counts["pose_never_detected"] += pose_pct == 0
+            counts["hand_never_detected"] += hand_pct == 0
+        counts["warning_attempts"] += bool(entry.get("warnings"))
 
 
 def _combined_counts(cells, person, class_id, condition_codes):
@@ -134,23 +158,53 @@ def _combined_counts(cells, person, class_id, condition_codes):
     for condition in condition_codes:
         counts = cells[(person, class_id, condition)]
         for key in total:
-            total[key] += counts[key]
-        by_condition.append({"condition_code": condition, **counts})
+            if key == "_incorrect_predictions":
+                for predicted, count in counts[key].items():
+                    total[key][predicted] = total[key].get(predicted, 0) + count
+            else:
+                total[key] += counts[key]
+        by_condition.append({
+            "condition_code": condition,
+            **{key: counts[key] for key in (
+                "attempts", "correct", "incorrect", "failed", "pose_never_detected",
+                "hand_never_detected", "warning_attempts")},
+            "mean_pose_detection_pct": round(counts["_pose_pct_sum"] / counts["_coverage_attempts"], 2)
+            if counts["_coverage_attempts"] else None,
+            "mean_hand_detection_pct": round(counts["_hand_pct_sum"] / counts["_coverage_attempts"], 2)
+            if counts["_coverage_attempts"] else None,
+            "incorrect_predictions": _prediction_breakdown(counts["_incorrect_predictions"]),
+        })
     return total, by_condition
+
+
+def _prediction_breakdown(counts):
+    return [
+        {"class_id": int(class_id), "sign": CLASSES[int(class_id)], "attempts": count}
+        for class_id, count in sorted(counts.items(), key=lambda item: int(item[0]))
+    ]
 
 
 def _person_sign_row(cells, person, class_id, label, condition_codes):
     total, by_condition = _combined_counts(cells, person, class_id, condition_codes)
     attempts = total["attempts"]
     accuracy = total["correct"] / attempts if attempts else None
+    target_evaluable = attempts >= 10
     return {
         "participant_code": person,
         "class_id": class_id,
         "sign": label,
-        **total,
+        **{key: total[key] for key in (
+            "attempts", "correct", "incorrect", "failed", "pose_never_detected",
+            "hand_never_detected", "warning_attempts")},
+        "incorrect_predictions": _prediction_breakdown(total["_incorrect_predictions"]),
         "accuracy": round(accuracy, 4) if accuracy is not None else None,
-        "minimum_10_attempts_met": attempts >= 10,
-        "proposed_7_of_10_target_met": accuracy >= 0.7 if accuracy is not None else None,
+        "mean_pose_detection_pct": round(total["_pose_pct_sum"] / total["_coverage_attempts"], 2)
+        if total["_coverage_attempts"] else None,
+        "mean_hand_detection_pct": round(total["_hand_pct_sum"] / total["_coverage_attempts"], 2)
+        if total["_coverage_attempts"] else None,
+        "minimum_one_attempt_per_sign_met": attempts >= 1,
+        "proposed_7_of_10_target_evaluable": target_evaluable,
+        "proposed_7_of_10_target_met": accuracy >= 0.7 if target_evaluable else None,
         "by_condition": by_condition,
     }
 
@@ -163,6 +217,25 @@ def _aggregate_rows(cells, participants, condition_codes):
     return groups
 
 
+def _person_totals(cells, participants, condition_codes):
+    summaries = []
+    for person in participants:
+        sign_attempts = {}
+        total_attempts = 0
+        for class_id in CLASSES:
+            counts, _ = _combined_counts(cells, person, class_id, condition_codes)
+            sign_attempts[str(class_id)] = counts["attempts"]
+            total_attempts += counts["attempts"]
+        summaries.append({
+            "participant_code": person,
+            "attempts": total_attempts,
+            "minimum_three_attempts_met": total_attempts >= 3,
+            "sign_attempts": sign_attempts,
+            "all_three_signs_attempted": all(count >= 1 for count in sign_attempts.values()),
+        })
+    return summaries
+
+
 def build_summary(manifest, conditions, results_doc, results_by_index):
     participants = sorted({row["participant_code"] for row in manifest})
     condition_codes = sorted(conditions)
@@ -170,9 +243,14 @@ def build_summary(manifest, conditions, results_doc, results_by_index):
     for row in manifest:
         _record_attempt(cells, row, results_by_index[row["index"]])
     groups = _aggregate_rows(cells, participants, condition_codes)
+    person_totals = _person_totals(cells, participants, condition_codes)
+    ac1_met = len(participants) >= 2 and all(
+        person["minimum_three_attempts_met"] and person["all_three_signs_attempted"]
+        for person in person_totals
+    )
 
     return {
-        "schema": "signbridge-sb75-new-person-evaluation/1",
+        "schema": "signbridge-sb75-new-person-evaluation/2",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "model_version": results_doc.get("model_version"),
         "versions": results_doc.get("versions", {}),
@@ -180,10 +258,16 @@ def build_summary(manifest, conditions, results_doc, results_by_index):
         "test_conditions": conditions,
         "participant_count": len(participants),
         "minimum_two_participants_met": len(participants) >= 2,
+        "per_person": person_totals,
+        "minimum_three_attempts_per_participant_met": bool(person_totals) and all(
+            person["minimum_three_attempts_met"] for person in person_totals),
+        "all_three_signs_attempted_by_each_participant": bool(person_totals) and all(
+            person["all_three_signs_attempted"] for person in person_totals),
+        "minimum_attempt_plan_met": ac1_met,
         "attempt_count": sum(row["attempts"] for row in cells.values()),
         "failure_count": sum(row["failed"] for row in cells.values()),
         "per_person_sign": groups,
-        "target_note": "7/10 (70%) is a proposed discussion target, not a live-performance guarantee.",
+        "target_note": "7/10 (70%) is a proposed discussion target, not a live-performance guarantee; it is not evaluable for a person/sign cell with fewer than 10 attempts.",
     }
 
 
@@ -209,7 +293,9 @@ def write_summary(summary, out):
         writer = csv.DictWriter(stream, fieldnames=CSV_FIELDS)
         writer.writeheader()
         for row in summary["per_person_sign"]:
-            writer.writerow({key: row[key] for key in CSV_FIELDS})
+            csv_row = {key: row[key] for key in CSV_FIELDS}
+            csv_row["incorrect_predictions"] = json.dumps(row["incorrect_predictions"], ensure_ascii=False)
+            writer.writerow(csv_row)
 
 
 def run(args):
