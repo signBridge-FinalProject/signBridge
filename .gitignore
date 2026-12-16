@@ -31,3 +31,10 @@ sb61_out/
 *.avi
 sb66_out/
 .pytest_cache/
+
+# SB-83: extra local environments (.venv-train, .venv-legacy-fallback, ...),
+# the private handover output and MediaPipe .task model bundles. The runtime
+# model, parity vectors and model bundles are never committed.
+.venv-*/
+handover_out/
+*.task
