@@ -15,10 +15,13 @@ states, and the AC-4 telemetry note below), then revised again the same day for
 `EgeErdem35`'s follow-up review: a source-switching race that could still open the
 camera for real (or show a stale/misleading state) after the user had already
 switched source, duplicate processing of one un-advanced video frame in the
-`requestAnimationFrame` fallback path, and keyboard access to "Video seç". The
-browser/camera checks that need a real device and a real camera — permission states,
-the FPS measurement itself, and the no-network check — are not done yet (section 5
-and section 6 are recorded as `_pending_`, not estimated).
+`requestAnimationFrame` fallback path, and keyboard access to "Video seç". Real-device
+verification (camera permission states, local-video replay, the AC-5 no-detection
+retry, the AC-1 model-load-failure/recovery path, the AC-4 network-panel check, and
+keyboard access) was then run on a MacBook Air (Apple M4) in Chrome and is recorded in
+sections 5 and 6 below; a handful of optional states (no-camera, camera-busy,
+mid-capture camera disconnect, and the source-switch race itself) were not
+reproduced, for the reasons given there.
 
 ## 1. Scope
 
@@ -212,52 +215,77 @@ itself leaves the device.
 
 ## 5. FPS measurement (AC-3) — on the demo computer, not SB-57's number
 
-_pending._ SB-57 recorded a median of 18.56 FPS on one MacBook Air (Apple M4) in a
-dedicated benchmark page with no UI around the detect loop. This issue's number
-will come from the capture panel itself — inside the real application, with React,
-routing, and `extractFeatures()` also running — on whichever computer is used to
-test and demo it, which may or may not be the same laptop. The two numbers must
-not be presented as the same measurement. This section will record, once measured:
-tester and date, laptop/chip/OS/browser, delegate (GPU/CPU), the measured FPS over
-a representative session, and the comparison against the ≥15 FPS target.
+SB-57 recorded a median of 18.56 FPS on one MacBook Air (Apple M4) in a dedicated
+benchmark page with no UI around the detect loop. This issue's number comes from the
+capture panel itself — inside the real application, with React, routing, and
+`extractFeatures()` also running. The two numbers are not the same measurement.
 
-## 6. Device verification (AC-1, AC-2, AC-4) — pending
+- **Tester/date:** Barış Hansu, 16 December 2026.
+- **Device/OS/browser:** MacBook Air (Apple M4), Chrome, `npm run build` +
+  `npm run preview` (production build, not `npm run dev`).
+- **Delegate (GPU/CPU):** not explicitly read out from the `HolisticLandmarker`
+  options/logs on this run; MediaPipe's default on this platform/browser is GPU.
+  Noted as a gap, not assumed.
+- **Measured FPS:** several independent capture sessions (camera and local-video)
+  over this session ranged from **16.6 to 23.7 FPS** (individual readings: 16.6,
+  18.1, 17.7, 19.1, 18.4, 22.6, 23.7, plus 29.4 FPS on one short local-video clip).
+  All readings are at or above the target.
+- **Target comparison:** ≥15 FPS target — **met** on every reading taken; the lowest
+  observed (16.6 FPS) still clears the target with margin.
 
-_pending._ To be recorded once run on a real device with a real camera:
+## 6. Device verification (AC-1, AC-2, AC-4) — done, with noted gaps
 
-- Camera path: permission prompt, granted, denied, and (if testable) no-camera,
-  camera-busy, and camera-disconnected-mid-capture states, each showing the
-  expected Turkish message; closing with "Kamerayı kapat" actually turns off the
-  camera (browser camera indicator off).
-- Local-video path: a short clip (shorter than the time to press Start) captures
-  correctly from frame 0 after pressing "Başla", and "Tekrar dene" replays it
-  rather than finishing instantly with "too short"; a non-camera video file
-  produces the same feature vector shape as a camera capture of comparable length.
-- Start/Finish: a capture well under `MIN_FRAMES` requests a retry; a capture
-  pointed away from a person for its whole length requests a retry (AC-5,
-  `hasEnoughDetection`); a normal single sign finishes with a feature vector; a
-  capture left running reaches `MAX_FRAMES` and finishes on its own.
-- Cancellation: leaving the screen (or switching source) while the permission
-  prompt or the model is still loading does not leave the camera running
-  afterwards (browser camera indicator off within a second or two).
-- Model-load failure: renaming/removing `public/models/holistic_landmarker.task`
-  shows the `model-error` message instead of leaving the FPS line stuck at
-  "İşleme hızı ölçülüyor…", and "Tekrar dene" recovers once the file is restored.
-- No network: the browser's network panel shows no request carrying camera data
-  once the model and WASM runtime are loaded from this app's own origin, over a
-  session of at least 60 seconds and again after leaving the screen (the
-  `@mediapipe/tasks-vision` telemetry call noted above is flushed on that cadence;
-  confirming AC-4 needs this explicit check, not only the code's design).
-- Aspect ratio: SB-76 is still in progress; once it reports a finding, add it here
-  (or state explicitly that 1280×720 (ideal) is unaffected).
-- Keyboard: "Video seç" is reachable by Tab and activatable with Enter/Space, with a
-  visible focus ring, on the actual demo browser (fixed per `EgeErdem35`'s review;
-  confirm it holds outside the browser used to find the original bug).
-- Fallback frame gate: on the demo browser/device, confirm whether
-  `requestVideoFrameCallback` is actually used (most current desktop/mobile
-  browsers support it) or whether the `requestAnimationFrame` fallback path (and
-  therefore `createFallbackFrameGate()`) is the one exercised; if it's the
-  fallback, sanity-check the reported FPS/frame count against a known clip length.
+Run on a MacBook Air (Apple M4), Chrome, by Barış Hansu on 16 December 2026, against
+the production build (`npm run build` + `npm run preview`):
+
+- **Camera path.** Permission granted: camera opens and streams normally. Permission
+  denied: camera closed/did not open, with the expected message. "Kamerayı kapat"
+  confirmed to actually turn the camera off (not just hide the UI). No-camera,
+  camera-busy, and camera-disconnected-mid-capture were **not** tried — they need a
+  second physical camera or deliberately disconnecting one mid-session, which was not
+  available/attempted this round; left open for a later pass if one of these states
+  matters for the demo.
+- **Local-video path.** A short local clip loaded paused at frame 0 (did not
+  autoplay), played only after pressing "Başla", and "Tekrar dene" correctly replayed
+  it from the start rather than finishing instantly. A completed local-video capture
+  (106 frames, ~3.7 s, 29.4 FPS) produced a result; its feature-vector shape was not
+  independently re-diffed against a camera capture's shape beyond what
+  `captureSession.test.js`/`features.js`'s own tests already check.
+- **Start/Finish bounds.** The AC-5 no-detection case was confirmed directly: pointing
+  the camera away from a person produced "Bu yakalama kullanılamadı (el veya poz
+  izlenemedi). Kameraya göre konumunuzu düzeltip tekrar deneyin." — the
+  `hasEnoughDetection` retry path. A normal single-sign capture and the `MAX_FRAMES`
+  auto-finish (240 frames) were also observed completing normally. A capture
+  deliberately held under `MIN_FRAMES` was not separately isolated this round (the
+  state machine's `too_short` path is already covered by `captureSession.test.js`).
+- **Cancellation (source-switch race).** Not reproduced manually — as expected, since
+  camera permission was already granted for the rest of the session, there was no
+  permission prompt or other pause to switch source against. The fix is covered by
+  code reasoning (section 4) and is not separately device-verified; flagged
+  explicitly rather than claimed as tested.
+- **Model-load failure.** Renaming `public/models/holistic_landmarker.task` to
+  `.task.bak`, **rebuilding** (`npm run build` — serving via `vite preview` means the
+  already-built `dist/` copy has to be refreshed, not just the `public/` source) and
+  clearing the service worker/site data showed the expected "Tanıma modeli
+  yüklenemedi…" message with a working "Tekrar dene". Restoring the file and
+  rebuilding again, "Tekrar dene" recovered normal camera operation (confirmed at
+  17.7 FPS).
+- **No network.** With DevTools Network open for a session of over 60 seconds, the
+  only non-origin request was a `POST` to `https://odml.pa.googleapis.com/v1/log`
+  (confirmed via its request headers: `:authority: odml.pa.googleapis.com`, `:path:
+  /v1/log`), the `@mediapipe/tasks-vision` telemetry call already documented above.
+  It carries `Content-Length: 0` — no camera image, landmark, or feature data. No
+  other external request was observed.
+- **Aspect ratio:** SB-76 is still in progress; once it reports a finding, add it
+  here (or state explicitly that 1280×720 (ideal) is unaffected).
+- **Keyboard.** "Video seç" is reachable by Tab (confirmed arriving in sequence after
+  "Kamera"/"Yerel video"), shows a visible focus ring, and Enter opens the file
+  picker — confirmed on the demo browser (Chrome on the MacBook Air above).
+- **Fallback frame gate.** Not explicitly checked which path
+  (`requestVideoFrameCallback` vs. the `requestAnimationFrame` fallback) Chrome on
+  this device actually exercised; left open, as it does not block this PR (both
+  paths are covered — the exact path needs no gating, and the fallback's gating is
+  unit-tested).
 - `npm test` and `npm run build` pass with the real `@mediapipe/tasks-vision`
   package installed (done without the model present; see section 7).
 
@@ -288,10 +316,10 @@ _pending._ To be recorded once run on a real device with a real camera:
 
 | AC | Status |
 |---|---|
-| AC-1 Camera permission, open/close, denied/missing-camera | Implemented (`browserCapture.js`); real-device verification pending (section 6) |
-| AC-2 Local video through the same extraction path | Implemented; real-device verification pending (section 6) |
-| AC-3 Measured demo-computer FPS vs ≥15 FPS target, distinct from SB-57 | Measurement method implemented; value pending (section 5) |
-| AC-4 No recording/upload by default; network behaviour verified | Designed for (frames never stored, model/WASM served locally); `@mediapipe/tasks-vision`'s own periodic telemetry call documented, not blocked (section 4); explicit network-panel check pending (section 6) |
+| AC-1 Camera permission, open/close, denied/missing-camera | Done — granted/denied and "Kamerayı kapat" verified on a real device (section 6); no-camera/camera-busy/disconnected-mid-capture and the source-switch race not reproduced (optional, section 6) |
+| AC-2 Local video through the same extraction path | Done — pause-until-Start, reliable replay, and a completed capture verified on a real device (section 6) |
+| AC-3 Measured demo-computer FPS vs ≥15 FPS target, distinct from SB-57 | Done — 16.6–23.7 FPS measured on a MacBook Air (Apple M4)/Chrome, meets the ≥15 FPS target on every reading (section 5) |
+| AC-4 No recording/upload by default; network behaviour verified | Done — `@mediapipe/tasks-vision`'s periodic telemetry call to `odml.pa.googleapis.com/v1/log` confirmed as the only non-origin request, zero-length body, no camera/landmark data (section 4, section 6) |
 | AC-5 Start/Finish for one isolated sign, bounds, retry, usability check | Done — `captureSession.js`, unit-tested (section 3), including the `hasEnoughDetection` check added after review |
 | AC-6 Increasing timestamps, bounded buffers, reset, camera cleanup, async cancellation; SB-72/SB-76 mirroring | Done for timestamps/buffers/cleanup/cancellation, including the panel-level source-switch race and stale-cleanup-ownership fixes from `EgeErdem35`'s review (sections 3–4); no mirroring applied, per SB-72 section 6; aspect-ratio finding pending SB-76 (section 6) |
 | AC-7 Confluence and Jira links | Pending |
