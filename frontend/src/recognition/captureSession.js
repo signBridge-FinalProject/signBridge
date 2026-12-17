@@ -48,6 +48,17 @@ export function hasEnoughDetection(frames, minFraction = MIN_DETECTION_FRACTION)
   return detected / frames.length >= minFraction
 }
 
+export function hasEnoughRecognitionInput(frames, minFraction = MIN_DETECTION_FRACTION) {
+  if (!Array.isArray(frames) || !frames.length) return false
+  const usable = frames.filter((frame) => {
+    const hasPose = Array.isArray(frame?.poseLandmarks) && frame.poseLandmarks.length > 0
+    const hasHand = (Array.isArray(frame?.leftHandLandmarks) && frame.leftHandLandmarks.length > 0) ||
+      (Array.isArray(frame?.rightHandLandmarks) && frame.rightHandLandmarks.length > 0)
+    return hasPose && hasHand
+  }).length
+  return usable / frames.length >= minFraction
+}
+
 export const IDLE = { phase: 'idle' }
 
 /**

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createCaptureSession, hasEnoughDetection, MIN_FRAMES, MAX_FRAMES } from './captureSession.js'
+import { createCaptureSession, hasEnoughDetection, hasEnoughRecognitionInput, MIN_FRAMES, MAX_FRAMES } from './captureSession.js'
 
 // By default this frame carries a detected pose, like a real capture of a person
 // signing (frameHasDetection()/hasEnoughDetection() look at presence, not content).
@@ -191,6 +191,22 @@ test('hasEnoughDetection is false for an empty clip and for one below the defaul
   assert.equal(hasEnoughDetection([]), false)
   assert.equal(hasEnoughDetection([frame(0, { detected: false }), frame(1, { detected: false }), frame(2, { detected: true })]), false)
   assert.equal(hasEnoughDetection([frame(0, { detected: true }), frame(1, { detected: false })]), true)
+})
+
+test('recognition requires pose and at least one hand in enough frames', () => {
+  const both = (detected = true) => ({
+    poseLandmarks: detected ? [[]] : [],
+    leftHandLandmarks: detected ? [[]] : [],
+    rightHandLandmarks: [],
+  })
+  const poseOnly = { poseLandmarks: [[]], leftHandLandmarks: [], rightHandLandmarks: [] }
+  const handOnly = { poseLandmarks: [], leftHandLandmarks: [[]], rightHandLandmarks: [] }
+
+  assert.equal(hasEnoughRecognitionInput([]), false)
+  assert.equal(hasEnoughRecognitionInput([poseOnly, poseOnly]), false)
+  assert.equal(hasEnoughRecognitionInput([handOnly, handOnly]), false)
+  assert.equal(hasEnoughRecognitionInput([both(), both(), both(false), both(false)]), true)
+  assert.equal(hasEnoughRecognitionInput([both(), both(false), both(false), both(false)]), false)
 })
 
 test('a custom isUsable overrides the default detection check', () => {
