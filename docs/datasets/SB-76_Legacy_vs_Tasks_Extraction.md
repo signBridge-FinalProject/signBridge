@@ -62,7 +62,7 @@ For each identical permitted clip, the private report records:
 - unchanged SB-72 1568-value `clip_features` absolute differences;
 - SB-64 LR scores, predicted classes, and prediction agreement;
 - mean, median, p95, maximum and count for coordinate/feature differences;
-- actual per-worker Python, MediaPipe, OpenCV and NumPy versions, tested git revision, Tasks model SHA-256 and model size;
+- actual per-worker Python `sys.prefix`, Python, MediaPipe, OpenCV and NumPy versions, tested git revision, Tasks model SHA-256 and model size;
 - native 1280×720 status. A clip at another resolution is explicitly reported as `not_matched_1280x720` and is not mislabeled as an aspect-ratio match.
 
 ## Measurement Status
@@ -77,7 +77,7 @@ An available handover smoke video is 512×512 and has no documented permission b
 
 **Blocked, not measured.** No permitted validation clips or SB-57 `.task` bundle were found in the repository or supplied handover locations, and the workspace lacks the SB-83 Tasks environment. Consequently AC-1 and AC-2 remain unverified; no actual paired aggregate result or LR agreement can be reported. The synthetic tests validate metric behavior only and are not extractor evidence.
 
-**Implementation revision:** repository HEAD `05e08d89` was the reviewed starting point. The current implementation changes are uncommitted; they have not been used for any real-media measurement. The comparison runner now requires distinct legacy and Tasks interpreters, checks that their worker processes expose the expected APIs, and records each worker's own Python/MediaPipe/OpenCV/NumPy versions and revision.
+**Implementation revision:** repository HEAD `9283cea` was the reviewed starting point. The current implementation changes are uncommitted; they have not been used for any real-media measurement. The comparison runner checks that worker processes expose the expected APIs, records each worker's own `sys.prefix`, Python/MediaPipe/OpenCV/NumPy versions and revision, and validates that the worker prefixes identify separate environments. Executable symlinks may resolve to a shared base Python binary, so resolved executable paths are not used as environment identity.
 
 **Known context, not SB-76 evidence:** SB-83 measured legacy-only differences across MediaPipe 0.10.9/0.10.21 and operating systems on three validation clips. It found hand-mask agreement as low as 81.8%, coordinate differences up to 0.098 normalized units, and maximum score differences up to 3.3e-4 for the 0.10.21-vs-rebuilt-0.10.9 comparison. Those results do not compare Tasks and must not be used as Tasks compatibility estimates.
 
@@ -90,7 +90,7 @@ Initial findings were not shareable on 16 December because no paired evidence wa
 | AC-1: paired permitted clips, coordinates, coverage, features and LR agreement | **Blocked** | No permitted validation source clips were found in the repository or supplied handover; no paired run was made. |
 | AC-2: matched 1280×720 test | **Blocked** | No documented permitted 1280×720 source clip was found in the repository or supplied handover. |
 | AC-3: initial/final findings and escalation | **Incomplete** | The blocker and non-mandatory integration options are recorded here; no initial measurement was shared on 16 December. |
-| AC-4: SB-83 working environments | **Implementation addressed; run blocked** | Runner requires separate Python 3.11 workers and pins legacy MediaPipe to 0.10.9/0.10.21, Tasks to 1.3.0, and the SB-57 model checksum. This machine lacks the Tasks environment and model asset. |
+| AC-4: SB-83 working environments | **Implementation addressed; run blocked** | Runner records and compares worker `sys.prefix`, retains the role/API and version checks, and pins legacy MediaPipe to 0.10.9/0.10.21, Tasks to 1.3.0, and the SB-57 model checksum. A regression covers separate POSIX venv interpreter symlinks to one base binary. This machine lacks the Tasks environment and model asset. |
 
 **Local validation:** 12 synthetic SB-76 tests plus the adjacent SB-50 extraction and SB-75 prediction tests pass (45 total in the focused combined run), using Python 3.11.9, NumPy 2.4.6 and pytest 8.3.4. These are code checks, not extraction-equivalence findings.
 

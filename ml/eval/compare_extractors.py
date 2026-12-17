@@ -9,6 +9,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import platform
 import sys
 from pathlib import Path
@@ -399,6 +400,7 @@ def run_worker(args):
         "role": args.worker,
         "status": "ok",
         "python_executable": sys.executable,
+        "sys_prefix": sys.prefix,
         "versions": versions,
         "has_legacy_solutions": has_legacy,
         "git_revision": revision(),
@@ -518,10 +520,12 @@ def compare_one_clip(args, tb, index, video, is_matched):
 def validate_worker_pair(legacy_env, tasks_env):
     if legacy_env.get("role") != "legacy" or tasks_env.get("role") != "tasks":
         raise ValueError("extractor worker roles are not a legacy/Tasks pair")
-    legacy_executable = Path(legacy_env["python_executable"]).resolve()
-    tasks_executable = Path(tasks_env["python_executable"]).resolve()
-    if legacy_executable == tasks_executable:
-        raise ValueError("both extractors ran with the same Python executable")
+    legacy_prefix = legacy_env.get("sys_prefix")
+    tasks_prefix = tasks_env.get("sys_prefix")
+    if not legacy_prefix or not tasks_prefix:
+        raise ValueError("extractor worker did not report its Python environment prefix")
+    if os.path.normcase(os.path.abspath(legacy_prefix)) == os.path.normcase(os.path.abspath(tasks_prefix)):
+        raise ValueError("both extractors ran in the same Python environment")
     if not legacy_env.get("has_legacy_solutions") or tasks_env.get("has_legacy_solutions"):
         raise ValueError("extractors did not run in their corresponding MediaPipe environments")
     legacy_versions = legacy_env.get("versions", {})
@@ -541,8 +545,8 @@ def prepare_comparison(args):
     import extract_landmarks as el
     if not args.videos or not args.legacy_python or not args.tasks_python:
         raise ValueError("--videos, --legacy-python, and --tasks-python are required")
-    if Path(args.legacy_python).resolve() == Path(args.tasks_python).resolve():
-        raise ValueError("legacy and Tasks must use distinct Python executables")
+    if os.path.normcase(os.path.abspath(args.legacy_python)) == os.path.normcase(os.path.abspath(args.tasks_python)):
+        raise ValueError("legacy and Tasks must use distinct Python executable paths")
     validate_tasks_model(args.tasks_model)
     if not args.model:
         raise ValueError("--model is required to measure LR agreement")

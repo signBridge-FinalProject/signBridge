@@ -1,5 +1,6 @@
 """SB-76 synthetic tests: no real media, models or sample IDs."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -86,33 +87,66 @@ def test_worker_pair_requires_distinct_sb83_environments():
     legacy = {
         "role": "legacy",
         "python_executable": "C:/venvs/legacy/python.exe",
+        "sys_prefix": "C:/venvs/legacy",
         "has_legacy_solutions": True,
         "versions": {"python": "3.11.9", "mediapipe": "0.10.21"},
     }
     tasks = {
         "role": "tasks",
         "python_executable": "C:/venvs/tasks/python.exe",
+        "sys_prefix": "C:/venvs/tasks",
         "has_legacy_solutions": False,
         "versions": {"python": "3.11.4", "mediapipe": "1.3.0"},
     }
     ce.validate_worker_pair(legacy, tasks)
 
-    tasks["python_executable"] = legacy["python_executable"]
+    tasks["sys_prefix"] = legacy["sys_prefix"]
     try:
         ce.validate_worker_pair(legacy, tasks)
-        assert False, "expected ValueError for shared interpreter"
+        assert False, "expected ValueError for shared environment"
     except ValueError as exc:
-        assert "same Python executable" in str(exc)
+        assert "same Python environment" in str(exc)
 
 
-def test_worker_pair_rejects_non_sb83_mediapipe_versions():
+def test_worker_pair_accepts_distinct_venvs_with_symlinked_base_interpreter(tmp_path):
+    if os.name != "posix":
+        import pytest
+        pytest.skip("POSIX interpreter symlink behavior")
+
+    base_python = tmp_path / "base-python"
+    base_python.write_text("", encoding="utf-8")
+    legacy_python = tmp_path / "legacy" / "bin" / "python"
+    tasks_python = tmp_path / "tasks" / "bin" / "python"
+    legacy_python.parent.mkdir(parents=True)
+    tasks_python.parent.mkdir(parents=True)
+    legacy_python.symlink_to(base_python)
+    tasks_python.symlink_to(base_python)
+    assert legacy_python.resolve() == tasks_python.resolve()
+
     legacy = {
-        "role": "legacy", "python_executable": "legacy-python",
+        "role": "legacy", "python_executable": str(legacy_python),
+        "sys_prefix": str(tmp_path / "legacy"),
         "has_legacy_solutions": True,
         "versions": {"python": "3.11.9", "mediapipe": "0.10.21"},
     }
     tasks = {
-        "role": "tasks", "python_executable": "tasks-python",
+        "role": "tasks", "python_executable": str(tasks_python),
+        "sys_prefix": str(tmp_path / "tasks"),
+        "has_legacy_solutions": False,
+        "versions": {"python": "3.11.4", "mediapipe": "1.3.0"},
+    }
+
+    ce.validate_worker_pair(legacy, tasks)
+
+
+def test_worker_pair_rejects_non_sb83_mediapipe_versions():
+    legacy = {
+        "role": "legacy", "python_executable": "legacy-python", "sys_prefix": "/venvs/legacy",
+        "has_legacy_solutions": True,
+        "versions": {"python": "3.11.9", "mediapipe": "0.10.21"},
+    }
+    tasks = {
+        "role": "tasks", "python_executable": "tasks-python", "sys_prefix": "/venvs/tasks",
         "has_legacy_solutions": False,
         "versions": {"python": "3.11.4", "mediapipe": "1.3.0"},
     }
