@@ -3,6 +3,7 @@ import { ArrowLeft, Bookmark, Camera, Hand, Info, Mic, MessagesSquare, UserRound
 import { Link } from 'react-router'
 import { SpeakPanel } from './SpeakPanel'
 import { CapturePanel } from './recognition/CapturePanel'
+import { createSignToVoiceSession } from './signToVoiceSession'
 
 // SB-55: static shells remain for the non-recognition conversation layouts (MF10).
 // The sign-to-voice flow is wired to local browser inference and explicit Piper confirmation.
@@ -84,10 +85,20 @@ const SIGN_PLACEHOLDER = '[İŞARET 1] [İŞARET 2] [İŞARET 3]'
 export function SignToVoice() {
   const [recognized, setRecognized] = useState(null)
   const [recognitionCount, setRecognitionCount] = useState(0)
+  const flowRef = useRef(null)
+  if (!flowRef.current) {
+    flowRef.current = createSignToVoiceSession(({ recognized: word, generation }) => {
+      setRecognized(word)
+      setRecognitionCount(generation)
+    })
+  }
 
   function acceptPrediction(word) {
-    setRecognized(word)
-    setRecognitionCount((count) => count + 1)
+    flowRef.current.accept(word)
+  }
+
+  function invalidatePrediction() {
+    flowRef.current.invalidate()
   }
 
   return (
@@ -95,7 +106,7 @@ export function SignToVoice() {
       notice={<span>Kamera görüntüsü ve işaret verileri bu cihazdan gönderilmez. Model, SB-83 dosyasından bu sayfaya yerel olarak yüklenir.</span>}>
       <section aria-labelledby="adim">
         <h2 id="adim" className="step-heading">İşaret yakalama</h2>
-        <CapturePanel onPrediction={acceptPrediction} />
+        <CapturePanel onPrediction={acceptPrediction} onCaptureInvalidation={invalidatePrediction} />
       </section>
       {recognized && <SpeakPanel key={recognitionCount} initialText={recognized} />}
     </Screen>

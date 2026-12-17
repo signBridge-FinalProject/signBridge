@@ -36,7 +36,7 @@ const OPEN_ERROR_MESSAGE = {
 }
 const OPEN_ERROR_STATES = Object.keys(OPEN_ERROR_MESSAGE)
 
-export function CapturePanel({ onPrediction }) {
+export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
   const videoRef = useRef(null)
   const engineRef = useRef(null)
   const sessionRef = useRef(null)
@@ -155,6 +155,7 @@ export function CapturePanel({ onPrediction }) {
   // clip that already ran out while the panel was opening can always be replayed.
   async function handleStart() {
     if (!modelRef.current) return
+    onCaptureInvalidation?.()
     const myEpoch = epochRef.current
     if (source === 'file') {
       const played = await engineRef.current.playLocalVideo()
@@ -166,6 +167,7 @@ export function CapturePanel({ onPrediction }) {
 
   function closeSource() {
     epochRef.current += 1
+    onCaptureInvalidation?.()
     stopLoopRef.current?.()
     stopLoopRef.current = null
     engineRef.current.closeCamera()
@@ -177,6 +179,7 @@ export function CapturePanel({ onPrediction }) {
 
   function chooseModel(file) {
     if (!file) return
+    onCaptureInvalidation?.()
     closeSource()
     const request = ++modelEpochRef.current
     modelRef.current = null
@@ -278,7 +281,7 @@ export function CapturePanel({ onPrediction }) {
                 </div>
               )}
               {predictionError && <p className="status" role="alert">{predictionError}</p>}
-              <button type="button" className="button primary" onClick={() => sessionRef.current.reset()}>Yeni yakalama</button>
+              <button type="button" className="button primary" onClick={() => { onCaptureInvalidation?.(); sessionRef.current.reset() }}>Yeni yakalama</button>
             </>
           )}
           <button type="button" className="button" onClick={closeSource}>
