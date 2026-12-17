@@ -10,6 +10,7 @@ import summarize_new_person_eval as sb75  # noqa: E402
 
 
 CONDITIONS = {"C01": {
+<<<<<<< Updated upstream
     "camera": "built_in", "resolution": "1280x720", "lighting": "normal",
     "background": "plain", "distance_cm": 100, "camera_position": "eye_level", "frame_rate_fps": 30,
 }}
@@ -130,18 +131,94 @@ def test_rejects_non_anonymised_prediction_paths(tmp_path):
     results_path.write_text(json.dumps(doc), encoding="utf-8")
     manifest = sb75.load_manifest(manifest_path)
 
+=======
+    "camera": "unknown", "resolution": "1280x720", "frame_rate_fps": 30,
+    "lighting": "unknown", "background": "unknown", "distance_cm": "unknown",
+    "camera_position": "unknown",
+}}
+
+
+def write_inputs(tmp_path, failed_indices=()):
+    manifest_path = tmp_path / "attempts.csv"
+    conditions_path = tmp_path / "conditions.json"
+    results_path = tmp_path / "results.json"
+    manifest, videos = [], []
+    index = 0
+    for person in ("P01", "P02"):
+        for class_id in sb75.CLASSES:
+            index += 1
+            manifest.append({"attempt_index": index, "participant_code": person,
+                             "true_class": class_id, "condition_code": "C01"})
+            if index in failed_indices:
+                videos.append({"index": index, "video": f"video_{index:02d}", "status": "failed"})
+            else:
+                predicted = class_id
+                videos.append({"index": index, "video": f"video_{index:02d}", "status": "ok",
+                               "predicted_class": predicted, "pose_pct": 100,
+                               "hand_pct": 60, "warnings": []})
+    with open(manifest_path, "w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=sb75.MANIFEST_FIELDS)
+        writer.writeheader()
+        writer.writerows(manifest)
+    conditions_path.write_text(json.dumps(CONDITIONS), encoding="utf-8")
+    results_path.write_text(json.dumps({"model_version": "test-model", "versions": {}, "videos": videos}), encoding="utf-8")
+    return manifest_path, conditions_path, results_path
+
+
+def test_six_attempt_scope_is_reported_without_7_of_10(tmp_path):
+    manifest_path, conditions_path, results_path = write_inputs(tmp_path)
+    manifest = sb75.load_manifest(manifest_path)
+    conditions = sb75.load_conditions(conditions_path, {"C01"})
+    doc, results = sb75.load_anonymised_results(results_path, range(1, 7))
+    summary = sb75.build_summary(manifest, conditions, doc, results)
+    assert summary["attempt_count"] == 6
+    assert summary["minimum_two_participants_met"] is True
+    assert summary["minimum_attempt_plan_met"] is True
+    assert all(person["attempts"] == 3 for person in summary["per_person"])
+    assert all(row["attempts"] == 1 for row in summary["per_person_sign"])
+    assert all(row["minimum_one_attempt_per_sign_met"] is True for row in summary["per_person_sign"])
+    assert all(row["target_7_of_10_evaluable"] is False for row in summary["per_person_sign"])
+
+
+def test_wrong_predictions_and_failures_are_counted(tmp_path):
+    manifest_path, conditions_path, results_path = write_inputs(tmp_path, failed_indices={6})
+    manifest = sb75.load_manifest(manifest_path)
+    conditions = sb75.load_conditions(conditions_path, {"C01"})
+    doc, results = sb75.load_anonymised_results(results_path, range(1, 7))
+    summary = sb75.build_summary(manifest, conditions, doc, results)
+    assert summary["failure_count"] == 1
+    row = next(row for row in summary["per_person_sign"]
+               if row["participant_code"] == "P02" and row["class_id"] == 211)
+    assert row["failed"] == 1
+    assert row["accuracy"] == 0.0
+
+
+def test_rejects_non_anonymized_results(tmp_path):
+    manifest_path, _, results_path = write_inputs(tmp_path)
+    doc = json.loads(results_path.read_text(encoding="utf-8"))
+    doc["videos"][0]["input"] = "C:/private/P01.mp4"
+    results_path.write_text(json.dumps(doc), encoding="utf-8")
+    manifest = sb75.load_manifest(manifest_path)
+>>>>>>> Stashed changes
     with pytest.raises(ValueError, match="--anonymise"):
         sb75.load_anonymised_results(results_path, {row["index"] for row in manifest})
 
 
+<<<<<<< Updated upstream
 def test_rejects_attempt_mapping_mismatch(tmp_path):
     manifest_path, _, results_path = make_inputs(tmp_path)
     manifest = sb75.load_manifest(manifest_path)
 
+=======
+def test_rejects_mismatched_attempt_indexes(tmp_path):
+    manifest_path, _, results_path = write_inputs(tmp_path)
+    manifest = sb75.load_manifest(manifest_path)
+>>>>>>> Stashed changes
     with pytest.raises(ValueError, match="do not exactly match"):
         sb75.load_anonymised_results(results_path, {row["index"] for row in manifest[:-1]})
 
 
+<<<<<<< Updated upstream
 def test_rejects_non_pseudonymous_participant_code(tmp_path):
     manifest_path, _, _ = make_inputs(tmp_path)
     text = manifest_path.read_text(encoding="utf-8").replace("P01", "Alice", 1)
@@ -168,10 +245,15 @@ def test_unknown_capture_conditions_are_explicitly_allowed(tmp_path):
 def test_refuses_output_inside_repository_even_if_gitignored(tmp_path):
     private_out = Path(__file__).resolve().parents[3] / "ml" / "train" / "sb83_guard_probe"
 
+=======
+def test_rejects_private_output_in_checkout(tmp_path):
+    private_out = Path(__file__).resolve().parents[3] / "ml" / "train" / "sb75_output_probe"
+>>>>>>> Stashed changes
     with pytest.raises(ValueError, match="inside the repository"):
         sb75.write_summary({"per_person_sign": []}, private_out)
 
 
+<<<<<<< Updated upstream
 def test_writes_aggregate_json_and_csv_without_input_paths(tmp_path):
     manifest_path, condition_path, results_path = make_inputs(tmp_path, failed_indices={9, 10})
     manifest = sb75.load_manifest(manifest_path)
@@ -191,3 +273,18 @@ def test_writes_aggregate_json_and_csv_without_input_paths(tmp_path):
     assert "video_01" not in aggregate_json + aggregate_csv
     with pytest.raises(ValueError, match="non-empty"):
         sb75.write_summary(summary, output)
+=======
+def test_writes_anonymized_aggregate(tmp_path):
+    manifest_path, conditions_path, results_path = write_inputs(tmp_path)
+    manifest = sb75.load_manifest(manifest_path)
+    conditions = sb75.load_conditions(conditions_path, {"C01"})
+    doc, results = sb75.load_anonymised_results(results_path, range(1, 7))
+    summary = sb75.build_summary(manifest, conditions, doc, results)
+    out = tmp_path / "aggregate"
+    sb75.write_summary(summary, out)
+    text = (out / "aggregate.json").read_text(encoding="utf-8")
+    assert 'participant_code' in text
+    assert 'P01' in text
+    assert 'P02' in text
+    assert str(tmp_path) not in text
+>>>>>>> Stashed changes
