@@ -198,7 +198,7 @@ def test_aggregate_results_counts_agreement_and_1280x720():
 
 def test_tasks_presence_and_layout_fabricated_result():
     class Landmark:
-        def __init__(self, x, y, z, visibility=1):
+        def __init__(self, x, y, z, visibility=None):
             self.x, self.y, self.z, self.visibility = x, y, z, visibility
 
     class Group:
@@ -217,6 +217,7 @@ def test_tasks_presence_and_layout_fabricated_result():
     vector = ce.tasks_frame_to_legacy_layout(result)
     assert vector.shape == (1662,)
     assert vector.dtype == np.float32
+    assert np.all(vector[:132].reshape(33, 4)[:, 3] == 1.0)
 
 
 def test_matched_resolution_rule_is_explicit():

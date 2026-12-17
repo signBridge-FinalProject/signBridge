@@ -174,8 +174,11 @@ def landmark_list_xy(results, group):
         return None
     out = []
     for lm in lms:
+        visibility = getattr(lm, "visibility", 1.0)
+        if visibility is None:
+            visibility = 1.0
         out.append([float(getattr(lm, "x", 0.0)), float(getattr(lm, "y", 0.0)),
-                    float(getattr(lm, "z", 0.0)), float(getattr(lm, "visibility", 1.0))])
+                    float(getattr(lm, "z", 0.0)), float(visibility)])
     return np.asarray(out, dtype=np.float32)
 
 
