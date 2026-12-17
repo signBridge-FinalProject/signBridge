@@ -67,6 +67,101 @@ def test_compare_raw_clip_diffs_and_pose_indices():
     assert r["presence"]["left_hand"]["agreement_pct"] == 50.0
 
 
+def test_pose_coordinate_differences_exclude_missing_detections():
+    a = np.zeros((2, 1662), dtype=np.float32)
+    b = np.zeros((2, 1662), dtype=np.float32)
+    a[:, :132].reshape(2, 33, 4)[:, 11:17, :2] = [0.2, 0.3]
+    b[:, :132].reshape(2, 33, 4)[:, 11:17, :2] = [0.4, 0.5]
+    mask_a = np.array([[1, 0, 0, 0], [0, 0, 0, 0]], dtype=np.uint8)
+    mask_b = np.array([[1, 0, 0, 0], [0, 0, 0, 0]], dtype=np.uint8)
+
+    result = ce.compare_raw_clip(a, mask_a, b, mask_b)
+
+    assert result["pose_11_16_xy"]["count"] == 12
+    assert np.isclose(result["pose_11_16_xy"]["mean"], 0.2)
+    assert result["raw_matched_pose_hand_vector"]["count"] == 24
+
+
+def test_worker_pair_requires_distinct_sb83_environments():
+    legacy = {
+        "role": "legacy",
+        "python_executable": "C:/venvs/legacy/python.exe",
+        "has_legacy_solutions": True,
+        "versions": {"python": "3.11.9", "mediapipe": "0.10.21"},
+    }
+    tasks = {
+        "role": "tasks",
+        "python_executable": "C:/venvs/tasks/python.exe",
+        "has_legacy_solutions": False,
+        "versions": {"python": "3.11.4", "mediapipe": "1.3.0"},
+    }
+    ce.validate_worker_pair(legacy, tasks)
+
+    tasks["python_executable"] = legacy["python_executable"]
+    try:
+        ce.validate_worker_pair(legacy, tasks)
+        assert False, "expected ValueError for shared interpreter"
+    except ValueError as exc:
+        assert "same Python executable" in str(exc)
+
+
+def test_worker_pair_rejects_non_sb83_mediapipe_versions():
+    legacy = {
+        "role": "legacy", "python_executable": "legacy-python",
+        "has_legacy_solutions": True,
+        "versions": {"python": "3.11.9", "mediapipe": "0.10.21"},
+    }
+    tasks = {
+        "role": "tasks", "python_executable": "tasks-python",
+        "has_legacy_solutions": False,
+        "versions": {"python": "3.11.4", "mediapipe": "1.3.0"},
+    }
+    tasks["versions"]["mediapipe"] = "1.3.1"
+    try:
+        ce.validate_worker_pair(legacy, tasks)
+        assert False, "expected ValueError for unpinned Tasks runtime"
+    except ValueError as exc:
+        assert "mediapipe 1.3.0" in str(exc)
+
+
+def test_tasks_model_validator_rejects_unpinned_bundle(tmp_path):
+    model = tmp_path / "not-sb57.task"
+    model.write_bytes(b"not a model")
+    try:
+        ce.validate_tasks_model(model)
+        assert False, "expected ValueError for unpinned model"
+    except ValueError as exc:
+        assert "does not match" in str(exc)
+
+
+def test_aggregate_results_counts_agreement_and_1280x720():
+    presence = {
+        name: {"agreement_pct": 100.0, "a_coverage_pct": 75.0, "b_coverage_pct": 50.0}
+        for name in ("pose", "face", "left_hand", "right_hand")
+    }
+    clip = {
+        "status": "ok",
+        "aspect_ratio_test": "native_1280x720",
+        "raw": {
+            "presence": presence,
+            "pose_11_16_xy": {"count": 12, "mean": 0.1, "max": 0.2},
+            "left_hand_xy_detected_in_both": {"count": 42, "mean": 0.2, "max": 0.4},
+            "right_hand_xy_detected_in_both": {"count": 0, "mean": None, "max": None},
+            "raw_matched_pose_hand_vector": {"count": 24, "mean": 0.3, "max": 0.6},
+        },
+        "feature_vector": {"count": 1568, "mean": 0.01, "max": 0.1},
+        "lr": {"agreement": True, "max_score_abs_difference": 0.02},
+    }
+
+    result = ce.aggregate_results([clip])
+
+    assert result["successful_clips"] == 1
+    assert result["native_1280x720_clips"] == 1
+    assert result["lr"]["agreements"] == 1
+    assert result["lr"]["agreement_pct"] == 100.0
+    assert result["coordinate_and_raw_vector_metrics"]["pose_11_16_xy"]["total_values"] == 12
+
+
 def test_tasks_presence_and_layout_fabricated_result():
     class Landmark:
         def __init__(self, x, y, z, visibility=1):

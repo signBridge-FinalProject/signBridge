@@ -14,11 +14,16 @@ The paired runner is [ml/eval/compare_extractors.py](../../ml/eval/compare_extra
 
 ## Commands
 
-Run the comparison only in the private working environments supplied by SB-83:
+Run the comparison with the test environment as the coordinator and the two
+SB-83 extractor environments as separate subprocesses. The coordinator never
+imports either extractor's MediaPipe runtime. Each worker writes its own
+environment/version record beside its private landmark artifact:
 
 ```powershell
-.venv-legacy-fallback\Scripts\python.exe ml\eval\compare_extractors.py `
+.venv-test\Scripts\python.exe ml\eval\compare_extractors.py `
   --videos PRIVATE_CLIP_1.mp4 PRIVATE_CLIP_2.mp4 `
+  --legacy-python .venv-legacy-fallback\Scripts\python.exe `
+  --tasks-python .venv-tasks\Scripts\python.exe `
   --tasks-model PRIVATE_DIR\holistic_landmarker.task `
   --legacy-out PRIVATE_DIR\sb76\legacy `
   --tasks-out PRIVATE_DIR\sb76\tasks `
@@ -30,9 +35,11 @@ Run the comparison only in the private working environments supplied by SB-83:
 A matched native 1280×720 clip is supplied separately:
 
 ```powershell
-.venv-legacy-fallback\Scripts\python.exe ml\eval\compare_extractors.py `
+.venv-test\Scripts\python.exe ml\eval\compare_extractors.py `
   --videos PRIVATE_CLIP.mp4 `
   --matched-1280x720 PRIVATE_1280X720_CLIP.mp4 `
+  --legacy-python .venv-legacy-fallback\Scripts\python.exe `
+  --tasks-python .venv-tasks\Scripts\python.exe `
   --tasks-model PRIVATE_DIR\holistic_landmarker.task `
   --legacy-out PRIVATE_DIR\sb76\legacy `
   --tasks-out PRIVATE_DIR\sb76\tasks `
@@ -51,20 +58,41 @@ For each identical permitted clip, the private report records:
 - legacy/Tasks pose and hand presence coverage;
 - pose indices 11–16 normalized x/y absolute differences;
 - left-hand and right-hand normalized x/y absolute differences for frames detected by both extractors;
-- raw 1662-value absolute differences after Tasks compatibility mapping;
+- raw matched pose-arm (x/y/z/visibility) and hand (x/y/z) vector differences, excluding face because SB-72 does not define a face-index mapping;
 - unchanged SB-72 1568-value `clip_features` absolute differences;
-- optional SB-64 LR scores, predicted classes, and prediction agreement;
+- SB-64 LR scores, predicted classes, and prediction agreement;
 - mean, median, p95, maximum and count for coordinate/feature differences;
-- environment, git revision, Tasks model SHA-256 and model size;
+- actual per-worker Python, MediaPipe, OpenCV and NumPy versions, tested git revision, Tasks model SHA-256 and model size;
 - native 1280×720 status. A clip at another resolution is explicitly reported as `not_matched_1280x720` and is not mislabeled as an aspect-ratio match.
 
 ## Measurement Status
 
-Initial findings: pending local permitted clips and private model assets.
+### Initial findings (16 December 2026)
 
-Final findings: pending paired execution on 17 December 2026.
+No SB-76 paired extraction evidence was present in the repository or the supplied SB-83 handover archive. The archive has the private SB-64 runtime model and parity vectors, but no validation video or Tasks model bundle. The workspace has no Tasks interpreter or model bundle. The workspace's SB-83 legacy fallback reports Python 3.11.9, MediaPipe 0.10.21, OpenCV 4.11.0 and NumPy 1.26.4.
 
-No retraining or migration recommendation is made until measurements are recorded and independently reviewed.
+An available handover smoke video is 512×512 and has no documented permission basis in the project records. It was not used. No initial coordinate, feature, coverage or LR-agreement values are claimed.
+
+### Final findings (17 December 2026)
+
+**Blocked, not measured.** No permitted validation clips or SB-57 `.task` bundle were found in the repository or supplied handover locations, and the workspace lacks the SB-83 Tasks environment. Consequently AC-1 and AC-2 remain unverified; no actual paired aggregate result or LR agreement can be reported. The synthetic tests validate metric behavior only and are not extractor evidence.
+
+**Implementation revision:** repository HEAD `05e08d89` was the reviewed starting point. The current implementation changes are uncommitted; they have not been used for any real-media measurement. The comparison runner now requires distinct legacy and Tasks interpreters, checks that their worker processes expose the expected APIs, and records each worker's own Python/MediaPipe/OpenCV/NumPy versions and revision.
+
+**Known context, not SB-76 evidence:** SB-83 measured legacy-only differences across MediaPipe 0.10.9/0.10.21 and operating systems on three validation clips. It found hand-mask agreement as low as 81.8%, coordinate differences up to 0.098 normalized units, and maximum score differences up to 3.3e-4 for the 0.10.21-vs-rebuilt-0.10.9 comparison. Those results do not compare Tasks and must not be used as Tasks compatibility estimates.
+
+**Integration implications:** retain the current legacy extractor for the demo and treat Tasks as experimental until paired permitted clips and the pinned SB-83 Tasks runtime/model are available. If a future paired run reveals an integration blocker, options are to keep legacy for this demo, add only an explicitly measured compatibility mapping without changing SB-72 preprocessing, or separately revalidate Tasks and then decide whether migration is justified. Retraining and full migration are not automatic outcomes. Current uncertainty is complete for legacy-versus-Tasks compatibility: coordinates, hand coverage, feature vectors, LR agreement and 1280×720 behavior remain unmeasured.
+
+Initial findings were not shareable on 16 December because no paired evidence was available; final findings on 17 December are this blocker record, not a measured result. AC-3 measurement delivery is therefore incomplete.
+
+| Acceptance criterion | Status | Evidence |
+|---|---|---|
+| AC-1: paired permitted clips, coordinates, coverage, features and LR agreement | **Blocked** | No permitted validation source clips were found in the repository or supplied handover; no paired run was made. |
+| AC-2: matched 1280×720 test | **Blocked** | No documented permitted 1280×720 source clip was found in the repository or supplied handover. |
+| AC-3: initial/final findings and escalation | **Incomplete** | The blocker and non-mandatory integration options are recorded here; no initial measurement was shared on 16 December. |
+| AC-4: SB-83 working environments | **Implementation addressed; run blocked** | Runner requires separate Python 3.11 workers and pins legacy MediaPipe to 0.10.9/0.10.21, Tasks to 1.3.0, and the SB-57 model checksum. This machine lacks the Tasks environment and model asset. |
+
+**Local validation:** 12 synthetic SB-76 tests plus the adjacent SB-50 extraction and SB-75 prediction tests pass (45 total in the focused combined run), using Python 3.11.9, NumPy 2.4.6 and pytest 8.3.4. These are code checks, not extraction-equivalence findings.
 
 ## Privacy and Review
 
