@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, FileVideo, Info } from 'lucide-react'
-import { createCaptureSession } from './captureSession'
+import { createCaptureSession, hasEnoughRecognitionInput } from './captureSession'
 import { createLandmarkEngine, getCameraAvailability } from './browserCapture'
 import { extractFeatures } from './features'
+import { loadModelFile, predict } from './inference'
 
-// SB-85: bounded single-sign capture, camera or local video, with browser landmark
-// extraction. This panel does not recognise or classify a sign — it only produces
-// one 98×16 feature vector per finished capture, for SB-77 (or another screen) to
-// use later. Nothing captured here is recorded, saved, or sent anywhere (AC-4): the
-// video element is read live, frame by frame, and never attached to a recorder.
+// Capture, feature extraction and three-class inference stay in the browser. The
+// model is selected from a private local file and is never uploaded.
 const TARGET_FPS = 15
+const SIGN_TEXT = { DOKTOR: 'Doktor', HASTANE: 'Hastane', YARDIM: 'Yardım' }
 
 function fpsLabel(fps) {
   if (fps === null) return 'İşleme hızı ölçülüyor…'
@@ -19,7 +18,7 @@ function fpsLabel(fps) {
 
 const RETRY_MESSAGE = {
   too_short: 'Yakalama çok kısa sürdü. Tek bir işareti baştan sona vererek tekrar deneyin.',
-  invalid: 'Bu yakalama kullanılamadı (el veya poz izlenemedi). Kameraya göre konumunuzu düzeltip tekrar deneyin.',
+  invalid: 'Bu yakalama kullanılamadı (el ve poz birlikte yeterince izlenemedi). Kameraya göre konumunuzu düzeltip tekrar deneyin.',
 }
 
 // AC-1: every way opening or running the engine can fail gets its own message and a
@@ -31,17 +30,19 @@ const OPEN_ERROR_MESSAGE = {
   'camera-busy': 'Kamera başka bir uygulama tarafından kullanılıyor.',
   'invalid-file': 'Bu dosya video olarak açılamadı.',
   unsupported: 'Bu tarayıcı veya bağlam (https olmayan bir adres) kamerayı desteklemiyor.',
-  'model-error': 'Tanıma modeli yüklenemedi. "npm run fetch-model" komutunu çalıştırıp sayfayı yenileyin.',
+  'model-error': 'MediaPipe işaret-izleme modeli yüklenemedi. Kamera modeli için "npm run fetch-model" komutunu çalıştırın.',
   'camera-disconnected': 'Kamera bağlantısı kesildi.',
   error: 'Kamera açılırken beklenmeyen bir hata oluştu.',
 }
 const OPEN_ERROR_STATES = Object.keys(OPEN_ERROR_MESSAGE)
 
-export function CapturePanel() {
+export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
   const videoRef = useRef(null)
   const engineRef = useRef(null)
   const sessionRef = useRef(null)
   const stopLoopRef = useRef(null)
+  const modelRef = useRef(null)
+  const modelEpochRef = useRef(0)
   // AC-1, AC-6: identifies which open attempt is current. Every action that starts or
   // abandons an open (openCamera/openFile/startLoop/handleStart/closeSource, and
   // unmount) bumps this first; any of those functions that resumes after an `await`
@@ -55,12 +56,33 @@ export function CapturePanel() {
   const [openState, setOpenState] = useState('idle') // idle | opening | loading-model | open | one of OPEN_ERROR_STATES
   const [capture, setCapture] = useState({ phase: 'idle' })
   const [fps, setFps] = useState(null)
+  const [modelState, setModelState] = useState({ phase: 'missing' })
+  const [prediction, setPrediction] = useState(null)
+  const [predictionError, setPredictionError] = useState(null)
+
+  function updateCapture(next) {
+    setCapture(next)
+    if (next.phase !== 'done') {
+      setPrediction(null)
+      setPredictionError(null)
+      return
+    }
+    try {
+      const result = predict(modelRef.current, next.features)
+      setPrediction({ ...result, word: SIGN_TEXT[result.label] })
+      setPredictionError(null)
+    } catch {
+      setPrediction(null)
+      setPredictionError('Bu yakalama sınıflandırılamadı. Lütfen yeniden deneyin.')
+    }
+  }
 
   useEffect(() => {
     engineRef.current = createLandmarkEngine()
-    sessionRef.current = createCaptureSession({ extractFeatures }, setCapture)
+    sessionRef.current = createCaptureSession({ extractFeatures, isUsable: hasEnoughRecognitionInput }, updateCapture)
     return () => {
       epochRef.current += 1
+      modelEpochRef.current += 1
       stopLoopRef.current?.()
       sessionRef.current?.dispose()
       engineRef.current?.dispose()
@@ -95,6 +117,7 @@ export function CapturePanel() {
   }
 
   async function openCamera() {
+    if (!modelRef.current) return
     epochRef.current += 1
     const myEpoch = epochRef.current
     setOpenState('opening')
@@ -111,7 +134,7 @@ export function CapturePanel() {
   }
 
   async function openFile(file) {
-    if (!file) return
+    if (!file || !modelRef.current) return
     epochRef.current += 1
     const myEpoch = epochRef.current
     setOpenState('opening')
@@ -131,6 +154,8 @@ export function CapturePanel() {
   // AC-2: for a local video, Start rewinds to frame 0 and plays from there, so a
   // clip that already ran out while the panel was opening can always be replayed.
   async function handleStart() {
+    if (!modelRef.current) return
+    onCaptureInvalidation?.()
     const myEpoch = epochRef.current
     if (source === 'file') {
       const played = await engineRef.current.playLocalVideo()
@@ -142,6 +167,7 @@ export function CapturePanel() {
 
   function closeSource() {
     epochRef.current += 1
+    onCaptureInvalidation?.()
     stopLoopRef.current?.()
     stopLoopRef.current = null
     engineRef.current.closeCamera()
@@ -149,6 +175,25 @@ export function CapturePanel() {
     sessionRef.current.reset()
     setFps(null)
     setOpenState('idle')
+  }
+
+  function chooseModel(file) {
+    if (!file) return
+    onCaptureInvalidation?.()
+    closeSource()
+    const request = ++modelEpochRef.current
+    modelRef.current = null
+    setModelState({ phase: 'loading' })
+    setPrediction(null)
+    setPredictionError(null)
+    loadModelFile(file).then((model) => {
+      if (modelEpochRef.current !== request) return
+      modelRef.current = model
+      setModelState({ phase: 'ready' })
+    }).catch(() => {
+      if (modelEpochRef.current !== request) return
+      setModelState({ phase: 'error' })
+    })
   }
 
   function chooseSource(next) {
@@ -162,15 +207,23 @@ export function CapturePanel() {
   return (
     <div className="panel camera capture-panel">
       <Camera aria-hidden="true" />
+      <label className="button file-label">
+        {modelState.phase === 'ready' ? 'Modeli değiştir' : 'SB-83 modelini seç'}
+        <input type="file" accept="application/json,.json" disabled={capturing}
+          onChange={(event) => { chooseModel(event.target.files?.[0]); event.target.value = '' }} />
+      </label>
+      {modelState.phase === 'loading' && <output className="status">Model doğrulanıyor…</output>}
+      {modelState.phase === 'ready' && <output className="status">SB-83 modeli doğrulandı ve bu sayfada yerel olarak hazır.</output>}
+      {modelState.phase === 'error' && <p className="status" role="alert">Model yüklenemedi veya doğrulanamadı. SB-83 runtime model JSON dosyasını seçip yeniden deneyin.</p>}
       <div className="actions" role="group" aria-label="Kaynak">
-        <button type="button" className={`button${source === 'camera' ? ' primary' : ''}`} disabled={capturing}
+        <button type="button" className={`button${source === 'camera' ? ' primary' : ''}`} disabled={capturing || modelState.phase !== 'ready'}
           onClick={() => chooseSource('camera')}>Kamera</button>
-        <button type="button" className={`button${source === 'file' ? ' primary' : ''}`} disabled={capturing}
+        <button type="button" className={`button${source === 'file' ? ' primary' : ''}`} disabled={capturing || modelState.phase !== 'ready'}
           onClick={() => chooseSource('file')}>Yerel video</button>
       </div>
 
       {source === 'camera' && openState === 'idle' && (
-        <button type="button" className="button primary" onClick={openCamera}>Kamerayı aç</button>
+        <button type="button" className="button primary" disabled={modelState.phase !== 'ready'} onClick={openCamera}>Kamerayı aç</button>
       )}
       {source === 'file' && openState === 'idle' && (
         // `hidden` removes an element from the tab order entirely, so "Video seç" could
@@ -181,6 +234,7 @@ export function CapturePanel() {
           <FileVideo aria-hidden="true" style={{ marginRight: '.4rem' }} />
           Video seç
           <input type="file" accept="video/*"
+            disabled={modelState.phase !== 'ready'}
             onChange={(e) => openFile(e.target.files?.[0])} />
         </label>
       )}
@@ -218,9 +272,16 @@ export function CapturePanel() {
             <>
               <p className="status" role="status">
                 Yakalama tamam: {capture.frameCount} kare, {Math.round(capture.durationMs)} ms.
-                Bu panel işareti tanımaz; yalnızca öznitelik vektörünü üretir.
               </p>
-              <button type="button" className="button primary" onClick={() => sessionRef.current.reset()}>Yeni yakalama</button>
+              {prediction && (
+                <div className="recognition-result" aria-live="polite">
+                  <p><strong>Tanınan işaret:</strong> {prediction.word}</p>
+                  <p className="status">Model yalnızca DOKTOR, HASTANE veya YARDIM seçer. Puanlar kalibre edilmiş güven değeri değildir.</p>
+                  {onPrediction && <button type="button" className="button primary" onClick={() => onPrediction(prediction.word)}>Metne aktar</button>}
+                </div>
+              )}
+              {predictionError && <p className="status" role="alert">{predictionError}</p>}
+              <button type="button" className="button primary" onClick={() => { onCaptureInvalidation?.(); sessionRef.current.reset() }}>Yeni yakalama</button>
             </>
           )}
           <button type="button" className="button" onClick={closeSource}>

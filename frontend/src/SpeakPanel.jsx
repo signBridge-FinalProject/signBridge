@@ -7,9 +7,9 @@ import { IDLE, createSpeechSession, prepareSpeechText } from './speech/speechSes
 // SB-71: the confirmed sentence is spoken by the local Piper service.
 // Typing, editing and reviewing never speak or send the text.
 
-export function SpeakPanel() {
+export function SpeakPanel({ initialText = '' }) {
   const [step, setStep] = useState('edit') // 'edit' | 'review'
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText)
   const [reviewed, setReviewed] = useState('')
   const [speech, setSpeech] = useState(IDLE)
   const [health, setHealth] = useState(null)

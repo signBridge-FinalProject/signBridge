@@ -3,10 +3,10 @@ import { ArrowLeft, Bookmark, Camera, Hand, Info, Mic, MessagesSquare, UserRound
 import { Link } from 'react-router'
 import { SpeakPanel } from './SpeakPanel'
 import { CapturePanel } from './recognition/CapturePanel'
+import { createSignToVoiceSession } from './signToVoiceSession'
 
-// SB-55: static screen shells for the entry flow (MF1) and the conversation layouts (MF10).
-// Nothing here opens the camera or microphone, recognises signs, or calls a server.
-// All words and signs shown are placeholders, labelled as such on screen.
+// SB-55: static shells remain for the non-recognition conversation layouts (MF10).
+// The sign-to-voice flow is wired to local browser inference and explicit Piper confirmation.
 // SB-59, SB-71: the two-way screen is the exception. After explicit confirmation it sends a typed sentence
 // to the local Piper service and plays the returned audio.
 
@@ -83,41 +83,32 @@ function Strip({ label, children }) {
 const SIGN_PLACEHOLDER = '[İŞARET 1] [İŞARET 2] [İŞARET 3]'
 
 export function SignToVoice() {
-  const [step, setStep] = useState(0)
-  const heading = useStepFocus(step)
+  const [recognized, setRecognized] = useState(null)
+  const [recognitionCount, setRecognitionCount] = useState(0)
+  const flowRef = useRef(null)
+  if (!flowRef.current) {
+    flowRef.current = createSignToVoiceSession(({ recognized: word, generation }) => {
+      setRecognized(word)
+      setRecognitionCount(generation)
+    })
+  }
+
+  function acceptPrediction(word) {
+    flowRef.current.accept(word)
+  }
+
+  function invalidatePrediction() {
+    flowRef.current.invalidate()
+  }
+
   return (
-    <Screen title="İşaretten sese" lead="İşaret verin, oluşan cümleyi kontrol edin, sonra sese çevirin. Aşağıdaki üç adım yalnızca ekran düzenini gösterir.">
-      {step === 0 && (
-        <section aria-labelledby="adim">
-          <h2 id="adim" ref={heading} tabIndex={-1} className="step-heading">1. Adım: İşaret verme</h2>
-          <CameraPanel />
-          <Strip label="Tanınan işaretler (yer tutucu)">{SIGN_PLACEHOLDER}</Strip>
-          <div className="actions">
-            <button type="button" className="button primary" onClick={() => setStep(1)}>Bitti</button>
-          </div>
-        </section>
-      )}
-      {step === 1 && (
-        <section aria-labelledby="adim">
-          <h2 id="adim" ref={heading} tabIndex={-1} className="step-heading">2. Adım: Cümleyi kontrol edin</h2>
-          <p className="sentence">Örnek cümle burada görünür.</p>
-          <div className="actions">
-            <button type="button" className="button primary" onClick={() => setStep(2)}>Konuş</button>
-            <button type="button" className="button" onClick={() => setStep(0)}>Düzenle</button>
-          </div>
-        </section>
-      )}
-      {step === 2 && (
-        <section aria-labelledby="adim">
-          <h2 id="adim" ref={heading} tabIndex={-1} className="step-heading">3. Adım: Seslendirme ekranı</h2>
-          <p className="sentence">Örnek cümle burada görünür.</p>
-          <p className="status-line">Seslendirme yapılmaz. Bu yalnızca ekran düzenidir.</p>
-          <div className="actions">
-            <button type="button" className="button" onClick={() => setStep(1)}>Tekrarla</button>
-            <button type="button" className="button" onClick={() => setStep(0)}>Yeni işaret ver</button>
-          </div>
-        </section>
-      )}
+    <Screen title="İşaretten sese" lead="Tek bir işareti yakalayın, tanınan Türkçe kelimeyi düzenleyin ve yalnızca onayınızla seslendirin."
+      notice={<span>Kamera görüntüsü ve işaret verileri bu cihazdan gönderilmez. Model, SB-83 dosyasından bu sayfaya yerel olarak yüklenir.</span>}>
+      <section aria-labelledby="adim">
+        <h2 id="adim" className="step-heading">İşaret yakalama</h2>
+        <CapturePanel onPrediction={acceptPrediction} onCaptureInvalidation={invalidatePrediction} />
+      </section>
+      {recognized && <SpeakPanel key={recognitionCount} initialText={recognized} />}
     </Screen>
   )
 }
@@ -198,8 +189,8 @@ export function CaptureHarness() {
   return (
     <Screen
       title="SB-85 yakalama testi (dahili)"
-      lead="Bu ekran yalnızca SB-85'in kamera/yerel video yakalama ve öznitelik çıkarımını test etmek içindir. İşaret tanıma yapmaz ve demo akışının bir parçası değildir."
-      notice={<span><strong>Dahili test ekranı.</strong> Kamera görüntüsü kaydedilmez veya gönderilmez.</span>}
+      lead="Kamera veya yerel videoyla tek bir işareti yakalayın ve yerel model sonucunu sınayın."
+      notice={<span><strong>Dahili test ekranı.</strong> Kamera görüntüsü kaydedilmez veya gönderilmez; seçtiğiniz model yalnızca bu sayfada kullanılır.</span>}
     >
       <CapturePanel />
     </Screen>
