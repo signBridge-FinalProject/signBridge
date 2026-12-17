@@ -350,7 +350,7 @@ def test_signer_counts_with_overlap():
 
 
 def test_repo_guard_refuses_unignored_path(trained):
-    target = REPO / "ml" / "train" / "sb83_guard_probe"
+    target = REPO / "ml" / "train" / "repo_guard_probe"
     assert not target.exists()
     rc = ho.main(["export-model", "--model", str(trained / "sb64" / "model.json"),
                   "--version", "x", "--out", str(target)])

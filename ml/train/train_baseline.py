@@ -255,7 +255,7 @@ def inside_repo_unignored(path):
         return False
     if root.returncode != 0:
         return False
-    rel = path.relative_to(Path(root.stdout.strip()).resolve()).as_posix() + "/"
+    rel = path.relative_to(Path(root.stdout.strip()).resolve()).as_posix()
     res = subprocess.run(["git", "-C", root.stdout.strip(), "check-ignore", "-q", rel],
                          capture_output=True, check=False)
     return res.returncode != 0
