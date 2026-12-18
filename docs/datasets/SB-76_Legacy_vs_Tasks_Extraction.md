@@ -1,7 +1,7 @@
 # SB-76 — Legacy vs Tasks Landmark Extraction Comparison
 
 - **Jira:** SB-76
-- **Status:** Implementation in progress; private measurement pending
+- **Status:** Paired measurements recorded; interpretation and review pending
 - **Target:** 17 December 2026 (Europe/Istanbul)
 - **Planned reviewer:** Emir
 - **Depends on:** SB-72, SB-83
@@ -73,9 +73,9 @@ No SB-76 paired extraction evidence was present in the repository or the supplie
 
 An available handover smoke video is 512×512 and has no documented permission basis in the project records. It was not used. No initial coordinate, feature, coverage or LR-agreement values are claimed.
 
-### Final findings (17 December 2026)
+### Findings and measurement status (17–18 December 2026)
 
-**Partial paired result (18 December 2026).** With Emir's permission confirmed for the Desktop validation color clip, one 512×512 video was processed successfully by both workers: 54 paired frames. A first attempt exposed that Tasks may return `visibility=None`; the converter now uses the documented fallback value 1.0 in that case, and the rerun completed. The private SB-64 LR runtime model was recovered from the Desktop handover archive, schema-validated, and kept outside the repository. The SB-57 Tasks model checksum matched. Results below are for this single clip only; no 1280×720 clip was found among the Desktop `datasetExample` color videos, so AC-2 remains blocked and this is not the requested multi-clip aggregate.
+**Initial single-clip result (18 December 2026).** With Emir's permission confirmed for the Desktop validation color clip, one 512×512 video was processed successfully by both workers: 54 paired frames. A first attempt exposed that Tasks may return `visibility=None`; the converter now uses the documented fallback value 1.0 in that case, and the rerun completed. The private SB-64 LR runtime model was recovered from the Desktop handover archive, schema-validated, and kept outside the repository. The SB-57 Tasks model checksum matched. Results below are scoped to this single clip. The later Downloads handover run below supplies the multi-clip and native 1280×720 measurements.
 
 | Metric (single 512×512 clip) | Count | Mean | Median | P95 | Maximum |
 |---|---:|---:|---:|---:|---:|
@@ -87,24 +87,66 @@ An available handover smoke video is 512×512 and has no documented permission b
 
 Pose and face presence agreement were 100%. Left-hand agreement was 96.30% (legacy coverage 85.19%, Tasks 81.48%); right-hand agreement and both coverage values were 100%. LR predicted class agreement was 1/1 (100%); the maximum absolute score difference was 0.041845. These figures are one-clip observations and do not establish general compatibility.
 
-**Run provenance:** tested HEAD `d67b35ce`; the working tree was dirty because the `visibility=None` fix and this report update were uncommitted. The coordinator used Python 3.11.9/NumPy 2.4.6. Legacy used Python 3.11.9, MediaPipe 0.10.21, OpenCV 4.11.0 and NumPy 1.26.4. Tasks used Python 3.11.9, MediaPipe 1.3.0, OpenCV 5.0.0 and NumPy 2.4.6. Tasks model SHA-256 was `e2dab61191e2dcd0a15f943d8e3ed1dce13c82dfa597b9dd39f562975a50c3f8` (13,683,609 bytes). The anonymised JSON report and per-frame artifacts remain in a temporary directory outside the repository.
+**Single-clip provenance:** that initial JSON recorded HEAD `d67b35ce` with a dirty working tree because the `visibility=None` fix was still local; the same implementation was subsequently committed as `030f3b5`. Worker versions and Tasks model checksum are recorded in the later run provenance below.
 
-**Implementation revision:** commit `27e1c3e` contains the reviewed environment-identity fix. The comparison runner checks that worker processes expose the expected APIs, records each worker's own `sys.prefix`, Python/MediaPipe/OpenCV/NumPy versions and revision, and validates that the worker prefixes identify separate environments. Executable symlinks may resolve to a shared base Python binary, so resolved executable paths are not used as environment identity. The review reported all 13 synthetic SB-76 tests passing on `27e1c3e`, including the separate-venv symlink regression. A later local change handles `visibility=None` from Tasks and was exercised by the successful paired run above; the synthetic suite has not been rerun on that local change.
+**Multi-clip aggregate (18 December 2026).** The same approved Desktop example package supplied three color clips from its train, validation and test folders. All three processed successfully at 512×512, for 152 paired frames total. The metrics below are unweighted means of per-clip means; maxima are the largest per-clip maxima. Coverage is the mean of per-clip percentages.
+
+| Metric | Clips with values | Total values | Mean of clip means | Maximum clip maximum |
+|---|---:|---:|---:|---:|
+| Pose indices 11–16 x/y absolute difference | 3 | 1,824 | 0.005891 | 0.084967 |
+| Left hand x/y, frames detected by both | 3 | 5,544 | 0.004400 | 0.107718 |
+| Right hand x/y, frames detected by both | 3 | 5,880 | 0.000373 | 0.020707 |
+| Raw matched pose/hand vector absolute difference | 3 | 20,784 | 0.006489 | 0.441684 |
+| SB-72 feature vector absolute difference | 3 | 4,704 | 0.032260 | 0.741557 |
+
+| Landmark group | Presence agreement | Legacy coverage | Tasks coverage |
+|---|---:|---:|---:|
+| Pose | 100.00% | 100.00% | 100.00% |
+| Face | 100.00% | 100.00% | 100.00% |
+| Left hand | 95.66% | 89.64% | 86.85% |
+| Right hand | 92.73% | 99.39% | 93.33% |
+
+LR predicted class agreement was 3/3 (100%); the maximum absolute score difference across clips was 0.041845. This is prediction agreement on these clips, not an accuracy result. The three-clip aggregate includes the separately reported single validation-clip result above, which remains scoped to that clip.
+
+**Run provenance:** tested commit `030f3b5f621aed91921b5c4b65c0dd5a3fc4201f`; working tree clean. The coordinator used Python 3.11.9/NumPy 2.4.6. Legacy used Python 3.11.9, MediaPipe 0.10.21, OpenCV 4.11.0 and NumPy 1.26.4. Tasks used Python 3.11.9, MediaPipe 1.3.0, OpenCV 5.0.0 and NumPy 2.4.6. Tasks model SHA-256 was `e2dab61191e2dcd0a15f943d8e3ed1dce13c82dfa597b9dd39f562975a50c3f8` (13,683,609 bytes). The anonymised JSON report and per-frame artifacts remain in a temporary directory outside the repository. All checked Desktop color clips were 512×512; no native 1280×720 clip was available.
+
+**Implementation revision:** commit `27e1c3e` contains the reviewed environment-identity fix. The comparison runner checks that worker processes expose the expected APIs, records each worker's own `sys.prefix`, Python/MediaPipe/OpenCV/NumPy versions and revision, and validates that the worker prefixes identify separate environments. Executable symlinks may resolve to a shared base Python binary, so resolved executable paths are not used as environment identity. Commit `030f3b5` handles Tasks `visibility=None`; the follow-up review independently ran all 13 synthetic SB-76 tests on that commit, including both regressions, and all passed.
 
 **Known context, not SB-76 evidence:** SB-83 measured legacy-only differences across MediaPipe 0.10.9/0.10.21 and operating systems on three validation clips. It found hand-mask agreement as low as 81.8%, coordinate differences up to 0.098 normalized units, and maximum score differences up to 3.3e-4 for the 0.10.21-vs-rebuilt-0.10.9 comparison. Those results do not compare Tasks and must not be used as Tasks compatibility estimates.
 
-**Integration implications:** retain the current legacy extractor for the demo and treat Tasks as experimental pending more permitted clips and the matched 1280×720 measurement. The one-clip coordinate, coverage, feature and LR results above are preliminary and do not establish general compatibility. If a broader paired run reveals an integration blocker, options are to keep legacy for this demo, add only an explicitly measured compatibility mapping without changing SB-72 preprocessing, or separately revalidate Tasks and then decide whether migration is justified. Retraining and full migration are not automatic outcomes.
+**Downloads handover run (18 December 2026).** The six user-provided videos were processed successfully, for 729 paired frames. Three were native 1280×720; one was supplied through `--matched-1280x720`. The other three were 802×922, 814×860 and 782×994. Metrics are unweighted means of per-clip means; maxima are the largest per-clip maxima. Coverage is the mean of per-clip percentages.
 
-Initial findings were not shareable on 16 December because no paired evidence was available. The 17 December blocker record was supplemented with the one-clip partial result on 18 December; AC-3 remains incomplete until the multi-clip and 1280×720 measurements are recorded.
+| Metric | Clips with values | Total values | Mean of clip means | Maximum clip maximum |
+|---|---:|---:|---:|---:|
+| Pose indices 11–16 x/y absolute difference | 6 | 8,748 | 0.013619 | 0.301904 |
+| Left hand x/y, frames detected by both | 4 | 10,626 | 0.003504 | 0.282488 |
+| Right hand x/y, frames detected by both | 6 | 15,498 | 0.001847 | 0.104227 |
+| Raw matched pose/hand vector absolute difference | 6 | 56,682 | 0.018828 | 1.052816 |
+| SB-72 feature vector absolute difference | 6 | 9,408 | 0.032154 | 1.625870 |
+
+| Landmark group | Presence agreement | Legacy coverage | Tasks coverage |
+|---|---:|---:|---:|
+| Pose | 100.00% | 100.00% | 100.00% |
+| Face | 100.00% | 100.00% | 100.00% |
+| Left hand | 96.99% | 40.15% | 39.49% |
+| Right hand | 98.36% | 54.24% | 55.58% |
+
+LR predicted class agreement was 5/6 (83.33%); maximum absolute score difference was 0.056289. All three native 1280×720 clips agreed (3/3); the sole disagreement was among the non-1280 clips. This is prediction agreement, not classification accuracy. These six clips and the separate 512×512 example package are small samples and do not establish compatibility across the full dataset or other capture conditions.
+
+**Run provenance:** tested commit `030f3b5f621aed91921b5c4b65c0dd5a3fc4201f`; the working tree was dirty only because the measurement documentation was being updated (implementation and tests match the commit). The coordinator used Python 3.11.9/NumPy 2.4.6. Legacy used Python 3.11.9, MediaPipe 0.10.21, OpenCV 4.11.0 and NumPy 1.26.4. Tasks used Python 3.11.9, MediaPipe 1.3.0, OpenCV 5.0.0 and NumPy 2.4.6. Tasks model SHA-256 was `e2dab61191e2dcd0a15f943d8e3ed1dce13c82dfa597b9dd39f562975a50c3f8` (13,683,609 bytes). The anonymised JSON report and per-frame artifacts remain in a temporary directory outside the repository.
+
+**Integration implications:** retain the current legacy extractor for the demo and treat Tasks as experimental pending interpretation of the observed coordinate, coverage, feature and LR differences. The six-clip Downloads set includes the required native 1280×720 case; its three native clips agreed on LR predictions, while one non-native clip disagreed. Options include keeping legacy for this demo, adding only an explicitly measured compatibility mapping without changing SB-72 preprocessing, or separately revalidating Tasks before deciding whether migration is justified. Retraining and full migration are not automatic outcomes.
+
+Initial findings were not shareable on 16 December because no paired evidence was available. The blocker record was supplemented on 18 December with one scoped single-clip result, a three-clip 512×512 aggregate and a six-clip Downloads aggregate including three native 1280×720 cases. AC-3 findings are recorded for review.
 
 | Acceptance criterion | Status | Evidence |
 |---|---|---|
-| AC-1: paired permitted clips, coordinates, coverage, features and LR agreement | **Partial** | One permitted 512×512 clip measured; one-clip metrics are in the partial paired result above. More permitted clips are needed for the requested aggregate. |
-| AC-2: matched 1280×720 test | **Blocked** | No permitted native 1280×720 clip was found among the available Desktop color videos; supply an approved clip to complete this criterion. |
-| AC-3: initial/final findings and escalation | **Incomplete** | One-clip findings and limits are recorded above; requested 1280×720 and multi-clip results remain outstanding. |
+| AC-1: paired permitted clips, coordinates, coverage, features and LR agreement | **Measured** | Three paired 512×512 clips and six user-provided Downloads clips measured. Aggregate coordinates, coverage, features and LR agreement are reported above. The initial single-clip finding remains scoped to that clip. |
+| AC-2: matched 1280×720 test | **Measured** | Three native 1280×720 clips processed in the Downloads run; one was designated the matched case. |
+| AC-3: initial/final findings and escalation | **Recorded; review pending** | Single-clip result, both aggregate sets, tested revision, worker environments, limitations and integration implications are recorded above. |
 | AC-4: SB-83 working environments | **Implementation addressed; measurement exercised** | Runner records and compares worker `sys.prefix`, retains role/API and version checks, and pins legacy MediaPipe to 0.10.9/0.10.21, Tasks to 1.3.0, and the SB-57 model checksum. The symlink regression covers distinct venvs sharing one base binary. Both local worker environments, matching SB-57 model and schema-valid private SB-64 LR model were used in the run above. |
 
-**Local validation:** 13 synthetic SB-76 tests pass, as reported in the review of `27e1c3e`. These are code checks, not extraction-equivalence findings.
+**Local validation:** the follow-up review independently ran all 13 synthetic SB-76 tests on `030f3b5`; all passed. These are code checks, not extraction-equivalence findings.
 
 ## Privacy and Review
 
