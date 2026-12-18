@@ -140,7 +140,7 @@ export function createCaptureSession(
       features = extractFeatures(buffer)
     } catch {
       buffer = []
-      set({ phase: 'retry', reason: 'invalid', frameCount })
+      set({ phase: 'retry', reason: 'extraction_failed', frameCount })
       return state
     }
     buffer = []

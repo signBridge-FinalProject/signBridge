@@ -419,11 +419,12 @@ def cases_f(rng):
         put(f"{vname} in y of unused pose point 0", P(0, 1), value, (REJECT, REJECT))
         put(f"{vname} in x of left hand point 5", 1536 + 5 * 3, value, (REJECT, REJECT))
         put(f"{vname} in y of right hand point 20", 1599 + 20 * 3 + 1, value, (REJECT, REJECT))
+    put("NaN in z of pose point 11 (unused field)", P(11, 2), np.nan, (REJECT, REJECT), extra=True)
+    put("+Infinity in visibility of pose point 11 (unused field)", P(11, 3), np.inf, (REJECT, REJECT), extra=True)
+    put("-Infinity in z of left hand point 0 (unused field)", 1536 + 2, -np.inf, (REJECT, REJECT), extra=True)
+    put("NaN in face x (unused group)", 132 + 5 * 3, np.nan, (REJECT, REJECT), face=True)
+    # Undetected groups carry no coordinates in the browser representation.
     known = (REJECT, ACCEPT)
-    put("NaN in z of pose point 11 (unused field)", P(11, 2), np.nan, known, extra=True)
-    put("+Infinity in visibility of pose point 11 (unused field)", P(11, 3), np.inf, known, extra=True)
-    put("-Infinity in z of left hand point 0 (unused field)", 1536 + 2, -np.inf, known, extra=True)
-    put("NaN in face x (unused group)", 132 + 5 * 3, np.nan, known, face=True)
     put("NaN stored for pose in a frame without pose", P(11, 0), np.nan, known,
         groups={"pose": ~(np.arange(T) == t)})
     put("+Infinity stored for left hand in a frame without left hand", 1536, np.inf, known,

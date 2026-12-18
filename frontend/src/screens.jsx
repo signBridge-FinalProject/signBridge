@@ -93,8 +93,8 @@ export function SignToVoice() {
     })
   }
 
-  function acceptPrediction(word) {
-    flowRef.current.accept(word)
+  function acceptPrediction(result) {
+    flowRef.current.accept(result)
   }
 
   function invalidatePrediction() {
@@ -106,7 +106,7 @@ export function SignToVoice() {
       notice={<span>Kamera görüntüsü ve işaret verileri bu cihazdan gönderilmez. Model, SB-83 dosyasından bu sayfaya yerel olarak yüklenir.</span>}>
       <section aria-labelledby="adim">
         <h2 id="adim" className="step-heading">İşaret yakalama</h2>
-        <CapturePanel onPrediction={acceptPrediction} onCaptureInvalidation={invalidatePrediction} />
+        <CapturePanel onPrediction={recognized ? undefined : acceptPrediction} onCaptureInvalidation={invalidatePrediction} />
       </section>
       {recognized && <SpeakPanel key={recognitionCount} initialText={recognized} />}
     </Screen>

@@ -8,7 +8,9 @@ once per completed clip. Pass chronological HolisticLandmarker results with
 `poseLandmarks`, `leftHandLandmarks` and `rightHandLandmarks`. Each group is
 `[]` when absent or a single list of 33 pose or 21 hand points wrapped in
 an outer array. The module reads finite x/y coordinates, preserves left and
-right labels and ignores face and world landmarks. Empty clips, malformed
+right labels and excludes face and world landmarks from the feature vector.
+SB-77 also validates supplied face coordinates, z and visibility before extraction
+([validation results](SB-77_Sign_to_Speech.md)). Empty clips, malformed
 groups and invalid coordinates throw before inference.
 
 The returned Float32Array contains 16 consecutive 98-value steps. Pass it
