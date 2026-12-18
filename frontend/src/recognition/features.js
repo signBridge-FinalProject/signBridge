@@ -6,15 +6,22 @@ const LEFT_PRESENT = 96
 const RIGHT_PRESENT = 97
 
 // Tasks returns separate lists per group. Never infer presence from coordinate values.
+function finiteCoordinate(value) {
+  return Number.isFinite(value) && Number.isFinite(Math.fround(value))
+}
+
 function validateGroup(frame, key, count) {
   const lists = frame?.[key]
   if (!Array.isArray(lists) || lists.length > 1) throw new TypeError(`Invalid ${key} list`)
   if (!lists.length) return
   const points = lists[0]
-  if (!Array.isArray(points) || points.length !== count) throw new TypeError(`Invalid ${key} size`)
+  if (!Array.isArray(points) || (points.length !== count && !(key === 'faceLandmarks' && points.length === 478))) {
+    throw new TypeError(`Invalid ${key} size`)
+  }
   for (const point of points) {
-    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y) ||
-        !Number.isFinite(Math.fround(point.x)) || !Number.isFinite(Math.fround(point.y))) {
+    if (!finiteCoordinate(point?.x) || !finiteCoordinate(point?.y) ||
+        (point.z !== undefined && !finiteCoordinate(point.z)) ||
+        (point.visibility !== undefined && !finiteCoordinate(point.visibility))) {
       throw new TypeError(`Invalid ${key} coordinates`)
     }
   }
@@ -104,6 +111,8 @@ export function extractFeatures(frames) {
   if (!Array.isArray(frames) || !frames.length) throw new TypeError('Expected a non-empty clip')
   for (const frame of frames) {
     validateGroup(frame, 'poseLandmarks', 33)
+    // SB-72 §8: validate supplied values even when the model ignores them.
+    if (frame.faceLandmarks !== undefined) validateGroup(frame, 'faceLandmarks', 468)
     validateGroup(frame, 'leftHandLandmarks', 21)
     validateGroup(frame, 'rightHandLandmarks', 21)
   }

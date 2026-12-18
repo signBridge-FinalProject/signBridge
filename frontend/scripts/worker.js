@@ -1,7 +1,9 @@
 // build-worker.mjs supplies cacheName and assets for this exact production build.
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache =>
-    cache.addAll(assets.map(url => new Request(url, { cache: 'reload' })))
+    // Cache Storage owns this copy. Avoid competing HTTP cache writes when
+    // the first page opens MediaPipe while the worker is still installing.
+    cache.addAll(assets.map(url => new Request(url, { cache: 'no-store' })))
   ))
 })
 

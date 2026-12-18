@@ -4,11 +4,11 @@ import { createCaptureSession, hasEnoughRecognitionInput } from './captureSessio
 import { createLandmarkEngine, getCameraAvailability } from './browserCapture'
 import { extractFeatures } from './features'
 import { loadModelFile, predict } from './inference'
+import { predictionText } from '../signToVoiceSession'
 
 // Capture, feature extraction and three-class inference stay in the browser. The
 // model is selected from a private local file and is never uploaded.
 const TARGET_FPS = 15
-const SIGN_TEXT = { DOKTOR: 'Doktor', HASTANE: 'Hastane', YARDIM: 'Yardım' }
 
 function fpsLabel(fps) {
   if (fps === null) return 'İşleme hızı ölçülüyor…'
@@ -19,6 +19,7 @@ function fpsLabel(fps) {
 const RETRY_MESSAGE = {
   too_short: 'Yakalama çok kısa sürdü. Tek bir işareti baştan sona vererek tekrar deneyin.',
   invalid: 'Bu yakalama kullanılamadı (el ve poz birlikte yeterince izlenemedi). Kameraya göre konumunuzu düzeltip tekrar deneyin.',
+  extraction_failed: 'İşaret verileri işlenemedi. Lütfen işareti yeniden yakalayın.',
 }
 
 // AC-1: every way opening or running the engine can fail gets its own message and a
@@ -69,7 +70,7 @@ export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
     }
     try {
       const result = predict(modelRef.current, next.features)
-      setPrediction({ ...result, word: SIGN_TEXT[result.label] })
+      setPrediction(result)
       setPredictionError(null)
     } catch {
       setPrediction(null)
@@ -179,7 +180,6 @@ export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
 
   function chooseModel(file) {
     if (!file) return
-    onCaptureInvalidation?.()
     closeSource()
     const request = ++modelEpochRef.current
     modelRef.current = null
@@ -275,9 +275,9 @@ export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
               </p>
               {prediction && (
                 <div className="recognition-result" aria-live="polite">
-                  <p><strong>Tanınan işaret:</strong> {prediction.word}</p>
+                  <p><strong>Tanınan işaret:</strong> {predictionText(prediction)}</p>
                   <p className="status">Model yalnızca DOKTOR, HASTANE veya YARDIM seçer. Puanlar kalibre edilmiş güven değeri değildir.</p>
-                  {onPrediction && <button type="button" className="button primary" onClick={() => onPrediction(prediction.word)}>Metne aktar</button>}
+                  {onPrediction && <button type="button" className="button primary" onClick={() => onPrediction(prediction)}>Metne aktar</button>}
                 </div>
               )}
               {predictionError && <p className="status" role="alert">{predictionError}</p>}
@@ -292,7 +292,7 @@ export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
 
       <p className="notice" role="note">
         <Info aria-hidden="true" />
-        <span>Kamera görüntüsü kaydedilmez veya gönderilmez; yalnızca el ve poz noktaları anlık olarak işlenir.</span>
+        <span>Kamera görüntüsü kaydedilmez veya gönderilmez. Yüz noktaları cihazınızda kontrol edilir. İşaret tanıma modeli yalnızca el ve poz verilerini kullanır.</span>
       </p>
     </div>
   )

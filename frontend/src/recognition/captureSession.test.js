@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { extractFeatures as extractClip } from './features.js'
 import { createCaptureSession, hasEnoughDetection, hasEnoughRecognitionInput, MIN_FRAMES, MAX_FRAMES } from './captureSession.js'
 
 // By default this frame carries a detected pose, like a real capture of a person
@@ -52,14 +53,20 @@ test('finishing with fewer than minFrames requests a retry and does not call ext
   assert.equal(extractFeatures.calls.length, 0)
 })
 
-test('an extractor that rejects the clip produces a retry, not a thrown error', () => {
-  const extractFeatures = () => { throw new TypeError('invalid clip') }
-  const session = createCaptureSession({ extractFeatures, minFrames: 1 }, () => {})
+test('invalid face data requests a processing retry and the next valid clip succeeds', () => {
+  const group = n => [Array.from({ length: n }, () => ({ x: 0, y: 0 }))]
+  const input = { ...frame(), poseLandmarks: group(33), leftHandLandmarks: group(21), faceLandmarks: group(478) }
+  const session = createCaptureSession({ extractFeatures: extractClip, minFrames: 1 }, () => {})
+  input.faceLandmarks[0][0].x = NaN
   session.start()
-  session.pushFrame(frame(), 1)
+  session.pushFrame(input, 1)
   const state = session.finish()
   assert.equal(state.phase, 'retry')
-  assert.equal(state.reason, 'invalid')
+  assert.equal(state.reason, 'extraction_failed')
+  input.faceLandmarks[0][0].x = 0
+  session.start()
+  session.pushFrame(input, 2)
+  assert.equal(session.finish().phase, 'done')
 })
 
 test('a retry clears the buffer so the next capture starts empty', () => {

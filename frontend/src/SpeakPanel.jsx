@@ -17,7 +17,7 @@ export function SpeakPanel({ initialText = '' }) {
   const [session, setSession] = useState(null)
   const field = useRef(null)
   const reviewHeading = useRef(null)
-  const moved = useRef(false)
+  const moved = useRef(Boolean(initialText))
 
   useEffect(() => {
     const piper = createPiperSpeechEngine(piperConfig(import.meta.env))
@@ -76,8 +76,8 @@ export function SpeakPanel({ initialText = '' }) {
 
   return (
     <section aria-labelledby="yaz" className="speak-section">
-      <h2 id="yaz" className="step-heading">Cümle yazın ve seslendirin</h2>
-      <p className="lead">Türkçe cümlenizi yazın, kontrol edin, gerekirse düzenleyin. Yalnızca “Onayla ve seslendir” düğmesine bastığınızda seslendirilir.</p>
+      <h2 id="yaz" className="step-heading">{initialText ? 'Metni kontrol edin' : 'Cümle yazın ve seslendirin'}</h2>
+      <p className="lead">Türkçe metni gerekirse düzenleyip inceleyin. Yalnızca “Onayla ve seslendir” düğmesine bastığınızda seslendirilir.</p>
 
       {step === 'edit' ? (
         <form onSubmit={(event) => { event.preventDefault(); review() }}>

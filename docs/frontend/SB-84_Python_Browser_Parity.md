@@ -134,6 +134,9 @@ The console user agent reported "Android 16; Pixel 10" because DevTools device e
 
 ## 6. Differences and their status
 
+For the subsequent Windows rerun and the four validation changes, see
+[SB-77](SB-77_Sign_to_Speech.md). The table records the original SB-84 run.
+
 | # | Difference | Material? | Reason | Status |
 |---|---|---|---|---|
 | 1 | NumPy 1.26.4 interpolates hand gaps in float32 | No | Relative difference at most 1.2e-7, ratio to the limit at most 0.15; same class everywhere | Explained, see section 7 |

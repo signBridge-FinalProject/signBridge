@@ -10,6 +10,27 @@ function frame(poseLandmarks = [], leftHandLandmarks = [], rightHandLandmarks = 
   return { poseLandmarks, leftHandLandmarks, rightHandLandmarks }
 }
 
+test('rejects non-finite fields even outside the feature vector (SB-84 group F)', () => {
+  const input = frame(group(33, 0, 0), group(21, 0, 0))
+  const expected = extractFeatures([input])
+  for (const size of [468, 478]) {
+    input.faceLandmarks = group(size, 0, 0)
+    assert.deepEqual(extractFeatures([input]), expected)
+    input.faceLandmarks[0][5].x = NaN
+    assert.throws(() => extractFeatures([input]), /faceLandmarks/)
+  }
+  delete input.faceLandmarks
+  for (const [key, field, value] of [
+    ['poseLandmarks', 'z', NaN],
+    ['poseLandmarks', 'visibility', Infinity],
+    ['leftHandLandmarks', 'z', -Infinity],
+  ]) {
+    input[key][0][0][field] = value
+    assert.throws(() => extractFeatures([input]), new RegExp(key))
+    delete input[key][0][0][field]
+  }
+})
+
 test('one frame repeats the ordered arm, hand and presence values for all 16 steps', () => {
   const pose = group(33, 0, 0)
   pose[0][11] = { x: 1, y: 3 }
