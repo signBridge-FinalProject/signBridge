@@ -57,7 +57,7 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
     Evidence · [SB-69](https://el-dili.atlassian.net/browse/SB-69), [PR #68](https://github.com/signBridge-FinalProject/signBridge/pull/68).
 
 12. **Was the Turkish speech understandable?**  
-    One listener heard all six generated samples and confirmed correct, intelligible pronunciation for the final sentence. Per-sample notes for the other five and a second independent listener assessment remain pending. We will record any pronunciation issues before reporting a completed review.  
+    Two independent listeners found all six samples intelligible (6/6 each). Slight clipping was reported at the end of the first three words. The final three sentences had no reported clipping. One listener noted a synthetic voice quality.  
     Evidence · [SB-69](https://el-dili.atlassian.net/browse/SB-69).
 
 13. **Does the system send private data outside the device?**  
