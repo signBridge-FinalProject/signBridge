@@ -1,4 +1,9 @@
 # Pinned versions used for the SB-15 evaluation (Python 3.11.4, macOS arm64)
+# SB-83: mediapipe 0.10.9 is no longer on PyPI, so this file cannot be installed
+# in a clean environment. Keep every existing environment that has it; do not
+# upgrade or recreate them. For new setups use requirements-legacy-fallback.txt
+# (mediapipe 0.10.21, a measured fallback, not an equivalent). See
+# docs/datasets/SB-83_Model_Environment_Handover.md.
 mediapipe==0.10.9
 opencv-python==5.0.0.93
 numpy==2.4.6

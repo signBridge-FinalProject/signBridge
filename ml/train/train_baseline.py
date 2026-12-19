@@ -255,7 +255,7 @@ def inside_repo_unignored(path):
         return False
     if root.returncode != 0:
         return False
-    rel = path.relative_to(Path(root.stdout.strip()).resolve()).as_posix() + "/"
+    rel = path.relative_to(Path(root.stdout.strip()).resolve()).as_posix()
     res = subprocess.run(["git", "-C", root.stdout.strip(), "check-ignore", "-q", rel],
                          capture_output=True, check=False)
     return res.returncode != 0
@@ -393,12 +393,17 @@ def cmd_predict(a):
     model = json.loads(Path(a.model).read_text(encoding="utf-8"))
     keypoints, mask, meta = load_clip(a.npz)
     sid = meta.get("sample_id") or Path(a.npz).stem
-    in_training = sid in set(model["train_sample_ids"])
+    # SB-83: the runtime model (ml/train/handover.py) carries no training IDs.
+    known_ids = model.get("train_sample_ids")
+    in_training = known_ids is not None and sid in set(known_ids)
     proba = predict_proba(model, clip_features(keypoints, mask)[None, :])[0]
     predicted = model["classes"][int(proba.argmax())]
     expected = a.expected if a.expected is not None else meta.get("class_id")
     print(f"clip: {Path(a.npz).name}  split: {meta.get('split')}  frames: {keypoints.shape[0]}")
-    print(f"excluded from training: {'no' if in_training else 'yes'}")
+    if known_ids is None:
+        print("excluded from training: unknown (runtime model has no training IDs)")
+    else:
+        print(f"excluded from training: {'no' if in_training else 'yes'}")
     print(f"expected class: {expected}")
     print(f"predicted class: {predicted}")
     print("probabilities: " + ", ".join(f"{c}={p:.3f}" for c, p in zip(model["classes"], proba)))

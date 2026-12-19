@@ -6,7 +6,7 @@ import '@fontsource-variable/bricolage-grotesque/wght.css'
 import './styles.css'
 import { Layout } from './Layout'
 import { Home, KeyboardGuide, InstallGuide, NotFound } from './pages'
-import { QuickPhrases, SignToVoice, TwoWay, VoiceToSign } from './screens'
+import { CaptureHarness, QuickPhrases, SignToVoice, TwoWay, VoiceToSign } from './screens'
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -26,6 +26,7 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="sesten-isarete" element={<VoiceToSign />} />
       <Route path="iki-yonlu" element={<TwoWay />} />
       <Route path="hizli-ifadeler" element={<QuickPhrases />} />
+      <Route path="dahili/kayit" element={<CaptureHarness />} />
     </Route>
     <Route path="klavye" element={<KeyboardGuide />} />
     <Route path="kurulum" element={<InstallGuide />} />

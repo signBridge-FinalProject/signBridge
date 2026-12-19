@@ -1,0 +1,11 @@
+# SB-83: fallback for the legacy mp.solutions.holistic extraction (SB-50).
+# mediapipe 0.10.9 (requirements.txt) is no longer on PyPI. 0.10.21 is the
+# newest release found with mp.solutions.holistic; it needs numpy<2.
+# This is a fallback, not a verified equivalent of 0.10.9: see the measured
+# differences in docs/datasets/SB-83_Model_Environment_Handover.md.
+mediapipe==0.10.21
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+protobuf==4.25.9
+jax==0.7.1
+jaxlib==0.7.1

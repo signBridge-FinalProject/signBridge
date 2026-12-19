@@ -1,34 +1,48 @@
 import { useEffect, useRef, useState } from 'react'
-import { createBrowserSpeechEngine } from './speech/browserSpeech'
-import { MESSAGES, NO_VOICE, errorMessage } from './speech/messages'
+import { HEALTH_MESSAGES, errorMessage } from './speech/messages'
+import { createPiperSpeechEngine, piperConfig } from './speech/piperSpeech'
 import { IDLE, createSpeechSession, prepareSpeechText } from './speech/speechSession'
 
 // SB-59: type a Turkish sentence, review it, edit it, then confirm to hear it once.
-// Typing and editing never speak. The text lives only in this component's state.
+// SB-71: the confirmed sentence is spoken by the local Piper service.
+// Typing, editing and reviewing never speak or send the text.
 
-export function SpeakPanel() {
+export function SpeakPanel({ initialText = '' }) {
   const [step, setStep] = useState('edit') // 'edit' | 'review'
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText)
   const [reviewed, setReviewed] = useState('')
   const [speech, setSpeech] = useState(IDLE)
-  const [availability, setAvailability] = useState('unknown')
+  const [health, setHealth] = useState(null)
+  const [engine, setEngine] = useState(null)
   const [session, setSession] = useState(null)
   const field = useRef(null)
   const reviewHeading = useRef(null)
   const moved = useRef(false)
 
   useEffect(() => {
-    const engine = createBrowserSpeechEngine()
-    const next = createSpeechSession(engine, setSpeech)
-    const refresh = () => setAvailability(engine.getAvailability())
-    refresh()
-    const unsubscribe = engine.subscribe(refresh)
+    const piper = createPiperSpeechEngine(piperConfig(import.meta.env))
+    const next = createSpeechSession(piper, setSpeech)
+    // Also stop when the page is hidden for navigation or the back/forward cache.
+    const stop = () => next.cancel()
+    window.addEventListener('pagehide', stop)
+    setEngine(piper)
     setSession(next)
     return () => {
-      unsubscribe()
+      window.removeEventListener('pagehide', stop)
       next.dispose() // leaving the screen cancels this feature's speech
     }
   }, [])
+
+  // Asks only whether the service is ready; no text is sent before confirmation.
+  useEffect(() => {
+    setHealth(null)
+    if (step !== 'review' || !engine) return
+    const controller = new AbortController()
+    engine.checkHealth(controller.signal).then((status) => {
+      if (!controller.signal.aborted) setHealth(status)
+    })
+    return () => controller.abort()
+  }, [step, engine])
 
   useEffect(() => {
     if (!moved.current) return
@@ -57,13 +71,13 @@ export function SpeakPanel() {
     done: 'Seslendirme tamamlandı. İsterseniz yeniden onaylayarak tekrar dinleyebilirsiniz.',
   }[speech.phase]
   const errorText = speech.phase === 'error' ? errorMessage(speech.error) : null
-  const unavailableText = availability === 'unsupported' ? MESSAGES.unsupported : availability === 'no-voice' ? NO_VOICE : null
+  // Hidden once a speech attempt has its own, newer result.
+  const healthText = speech.phase === 'idle' && Object.hasOwn(HEALTH_MESSAGES, health) ? HEALTH_MESSAGES[health] : null
 
   return (
     <section aria-labelledby="yaz" className="speak-section">
       <h2 id="yaz" className="step-heading">Cümle yazın ve seslendirin</h2>
       <p className="lead">Türkçe cümlenizi yazın, kontrol edin, gerekirse düzenleyin. Yalnızca “Onayla ve seslendir” düğmesine bastığınızda seslendirilir.</p>
-      {unavailableText && step === 'edit' && <p className="status-line">{unavailableText}</p>}
 
       {step === 'edit' ? (
         <form onSubmit={(event) => { event.preventDefault(); review() }}>
@@ -78,6 +92,7 @@ export function SpeakPanel() {
         <div>
           <h3 id="inceleme" ref={reviewHeading} tabIndex={-1} className="review-heading">Seslendirilecek cümle</h3>
           <p className="sentence" lang="tr">{reviewed}</p>
+          {healthText && <p className="status-line" role="status">{healthText}</p>}
           <div className="actions">
             <button type="button" className="button primary" disabled={busy} onClick={() => session?.confirm(reviewed)}>Onayla ve seslendir</button>
             {busy && <button type="button" className="button" onClick={() => session?.cancel()}>Durdur</button>}
