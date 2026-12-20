@@ -4,7 +4,7 @@
 
 - SignBridge-TR local preview, Windows / Chrome, `http://127.0.0.1:4173/`.
 - Tested revision reported from local checkout: `699953527103f736083b48db4509bbcb7de1c117` (SB-77 on main).
-- Exact OS/browser versions, designated demo computer use and participant exclusion from training remain unconfirmed. The tester did not implement the integrated flow.
+- The participant was confirmed by the tester to be outside training and did not implement the integrated flow. Exact OS/browser versions were not recorded. The designated demo computer is still to be agreed; Kutay's computer is the provisional candidate.
 
 ## Live recognition
 
@@ -53,7 +53,7 @@ An additional recording showed a confirmation followed by no audio and a return 
 
 - Reproduce DOKTOR classified as HASTANE and record expected/observed behavior, revision and environment.
 - Retain rejected attempts and verify retry behavior.
-- Confirm participant was outside training and run the end-to-end listening test on the designated demo computer, recording hardware and software versions.
+- Kutay and the team will confirm the designated demo computer. His computer is the provisional candidate. Run the end-to-end listening test on the selected computer and record hardware and software versions.
 - Obtain independent review from the planned reviewer Kutay or an authorized independent teammate.
 
 Private recordings and model assets are excluded.
