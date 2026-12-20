@@ -3,7 +3,7 @@
 - **Jira:** [SB-86](https://el-dili.atlassian.net/browse/SB-86)
 - **Owner:** Barış. **Planned reviewer:** Emir.
 - **Depends on:** [SB-70](../SB-70_Local_Piper_Service.md) (Piper service), [SB-77](SB-77_Sign_to_Speech.md) (end-to-end flow)
-- **Status:** Draft from a stopped-state walkthrough and the SB-70/SB-77/SB-83/SB-84/SB-85 records; not yet run start-to-finish on the final presentation computer with the merged `main` revision. See [Section 6](#6-open-items-before-25-december).
+- **Status:** Draft based on the SB-70/SB-77/SB-83/SB-84/SB-85 records; not yet run start-to-finish on the final presentation computer with the merged `main` revision. See [Section 6](#6-open-items-before-25-december).
 
 ## 1. Objective
 
@@ -11,20 +11,22 @@ Make application, session handling, Piper and camera startup reproducible on the
 
 ## 2. One-page startup guide (AC-1)
 
-Two processes, started in this order, both left running in their own terminal for the whole demo.
+Start with Piper and the preview server stopped and all app tabs closed. Open two terminals at the repository root. Start the processes in the order below and leave both running throughout the demo.
 
 ### 2.1 Start the Piper service
 
 Needs the private Python 3.11 environment and voice files set up once per computer, per [SB-70's setup section](../SB-70_Local_Piper_Service.md#setup) (`backend/tts/requirements.txt`, the pinned `tr_TR-dfki-medium` voice, SHA-256-checked). Then, every time:
 
 ```powershell
-# Windows PowerShell — adjust $root to the private folder used at setup time
+# Windows PowerShell — replace this path with the private folder from setup
+$root = "C:\path\to\private\sb70"
 $env:SIGNBRIDGE_TTS_MODEL = "$root\voice\tr_TR-dfki-medium.onnx"
 & "$root\venv\Scripts\python.exe" backend/tts/piper_service.py
 ```
 
 ```sh
-# macOS — adjust $ROOT
+# macOS — replace this path with the private folder from setup
+ROOT="/path/to/private/sb70"
 SIGNBRIDGE_TTS_MODEL="$ROOT/voice/tr_TR-dfki-medium.onnx" "$ROOT/venv/bin/python" backend/tts/piper_service.py
 ```
 
@@ -50,16 +52,16 @@ npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
 2. Sign in with the demo account (`frontend/.env.local`, set once per computer, never committed).
 3. Go to `/isaretten-sese`. On a fresh load the button reads **"SB-83 modelini seç"** (it only becomes "Modeli değiştir" once a model is already loaded); click it and select the private runtime model JSON (`runtime-model-sb64-all365-v1.json` — see [Section 5](#5-asset-locations-and-versions-ac-4)). The app verifies its checksum itself; a wrong file is rejected with "Model yüklenemedi veya doğrulanamadı…", not a silent failure.
 4. Choose **Kamera**, then click **"Kamerayı aç"** and grant the camera permission when Chrome asks. Confirm the live preview appears.
-5. Click **"Başla"**, then sign one of HASTANE, DOKTOR or YARDIM. On "Bitti", check the recognised sign and FPS reading, then **"Metne aktar"**.
+5. Click **"Başla"**, then sign one of HASTANE, DOKTOR or YARDIM. Click **"Bitti"**, check the recognised sign and FPS reading, then **"Metne aktar"**.
 6. On **"Metni kontrol edin"**, edit the Turkish text if needed, then click **"İncele"** — only after that does **"Onayla ve seslendir"** appear. Click it and confirm the sentence is spoken audibly before moving on: the status line (not the button) shows "Seslendirme tamamlandı…" when done.
 
 ## 3. Verification from a stopped state (AC-2)
 
-The checklist below is [SB-70's own demo-computer checklist](../SB-70_Local_Piper_Service.md#demo-computer-checklist-ac-5-ac-6), run on **Yasmin's Windows 11 computer — the tested presentation candidate** — on 16 December 2026, at an earlier revision (`15e1b30`/`32cc710`). It covers starting from stopped, the session surviving a reload with Piper running, and six audible confirmations end to end.
+The earlier evidence comes from [SB-70's own demo-computer checklist](../SB-70_Local_Piper_Service.md#demo-computer-checklist-ac-5-ac-6), run on **Yasmin's Windows 11 computer — the tested presentation candidate** — on 16 December 2026, at an earlier revision (`15e1b30`/`32cc710`). Six audible confirmations were recorded on 16 December. The successful session reload with Piper running was reported on 17 December.
 
 Separately, the live-camera → recognition → edit → confirm → audible-Piper flow and a recoverable-failure/retry case were verified on 19–20 December 2026 at revision `74f4050` (squash-merged into `main` as `6999535`), on two team members' own laptops (not the presentation candidate) — see the evidence posted on [PR #82](https://github.com/signBridge-FinalProject/signBridge/pull/82).
 
-**Not yet done:** the full checklist has not been repeated on the presentation candidate (or whichever computer is finally used) at the current merged revision. AC-2 is not closed until that happens — this is the main item in [Section 6](#6-open-items-before-25-december).
+**Pending verification.** While the presentation computer is undecided, the [reviewer](https://github.com/signBridge-FinalProject/signBridge/pull/84#issuecomment-7886377651) requested an initial run on an available computer. Follow Section 2 from a cold stop, reload after sign-in to check session persistence, and record the results here using [Section 6](#6-open-items-before-25-december). Note any unclear or incorrect steps. Repeat the run on the selected presentation computer to complete AC-2.
 
 ## 4. Troubleshooting checklist (AC-3)
 
@@ -67,7 +69,7 @@ Separately, the live-camera → recognition → edit → confirm → audible-Pip
 |---|---|---|
 | Piper won't start: `error: port 8001 on 127.0.0.1 is already in use` | `Get-NetTCPConnection -LocalPort 8001 -State Listen \| Select-Object OwningProcess` (Windows) / `lsof -nP -iTCP:8001 -sTCP:LISTEN` (macOS) | Stop the other process, or set `SIGNBRIDGE_TTS_PORT`. If you change the port, also set `VITE_TTS_PORT` in `frontend/.env.local` and re-run `npm run build` — `VITE_` values are baked in at build time, so the browser won't pick up a runtime-only change |
 | Piper stuck: one request never returns, later ones get `504` | `/v1/health` still answers | Ctrl+C in the Piper terminal, restart; if the terminal is gone, find and stop the listening process (same commands as above), then restart |
-| Piper reports `model_load_failed` or `/v1/health` is `failed` | Voice/config SHA-256 (see [Section 5](#5-asset-locations-and-versions-ac-4)) | Re-download or re-point `SIGNBRIDGE_TTS_MODEL` at the checksummed voice folder |
+| Piper reports `model_load_failed` or `/v1/health` is `failed` | Voice/config SHA-256 (see [Section 5](#5-asset-locations-and-versions-ac-4)) | Set `SIGNBRIDGE_TTS_MODEL` to the full path of `tr_TR-dfki-medium.onnx` with `tr_TR-dfki-medium.onnx.json` beside it. Re-download any file that fails verification and restart Piper |
 | No sound after "Onayla ve seslendir" | Browser console for a failed `POST` to `127.0.0.1:8001`; Piper terminal still running and `ready` | Restart Piper (above); confirm the app's origin is exactly `http://127.0.0.1:4173` (Piper rejects any other `Origin` with 403) |
 | Audio plays but goes to the wrong device, or nothing is heard even though Piper and the app both report success | OS sound output device and volume/mute | Before the demo, check the OS audio output is set to whatever the audience will hear (laptop speakers vs. projector/HDMI) and isn't muted |
 | App shows an old build / login or capture UI looks outdated after an update | Service worker cache | Close every tab of the app, hard-reload, or clear site data for `127.0.0.1:4173` in Chrome settings, then reopen |
@@ -76,9 +78,9 @@ Separately, the live-camera → recognition → edit → confirm → audible-Pip
 | "Kamera izni reddedildi…" | Chrome's site permissions for `127.0.0.1:4173` | Same fix as the black-preview row above |
 | "MediaPipe işaret-izleme modeli yüklenemedi…" | `frontend/public/models/holistic_landmarker.task` missing on this computer | Run `npm run fetch-model` (needs internet), then `npm run build` again |
 | "Bu yakalama kullanılamadı (el ve poz birlikte yeterince izlenemedi)" | Hand/pose both need to be visible | Move closer to frame, improve lighting, click **"Tekrar dene"** |
-| FPS reads well under 15 | This computer vs. the ones already measured (11–20 FPS range so far; see PR #82) | Note the reading in the demo log; it does not block the flow but is worth knowing ahead of time |
+| FPS reads well under 15 | Compare with [PR #82](https://github.com/signBridge-FinalProject/signBridge/pull/82) (11–20 FPS) and [SB-87](https://github.com/signBridge-FinalProject/signBridge/pull/85) (9.1–19.2 FPS during capture, about 9.6–9.8 FPS at recognition) | Note the reading in the demo log; it does not block the flow but is worth knowing ahead of time |
 | Sign-in fails or `/giris` won't load | `npm run preview` (not just `dist/`) is running; correct port | Restart per [Section 2.2](#22-start-the-application) |
-| Everyone is signed out after a Piper or server restart | Sessions are kept in memory only; restarting `npm run preview` ends all of them | Sign in again — this is expected, not a bug |
+| Everyone is signed out after restarting `npm run preview` | Sessions are kept in memory only; restarting `npm run preview` ends all of them | Sign in again. Restarting Piper alone should preserve the session |
 
 Network note: `npm ci`, `npm run fetch-model`, and the one-time Piper voice download (Section 2.1) all need internet. Do these before the presentation, ideally the day before. Nothing in the run itself (Section 2.3) is known to need the network, but that has not been tested with networking disabled — see the offline note below.
 
@@ -97,6 +99,6 @@ None of these are committed to the repository.
 
 ## 6. Open items before 25 December
 
-- Run this guide start-to-finish, from a stopped state, on the actual presentation computer at the current `main` revision (`6999535` or later), and record the outcome **in this doc** (not only by linking to PR #82): date, computer/OS, revision, Chrome version, the `/v1/health` output, whether the session survives a reload, at least one audible end-to-end run each for HASTANE, DOKTOR and YARDIM, and one recoverable-failure-and-retry case. This also lets the FPS range quoted in [Section 4](#4-troubleshooting-checklist-ac-3) be checked against a real run rather than assumed from PR #82 alone.
+- Run this guide start-to-finish, from a stopped state, on the actual presentation computer at the current `main` revision (`6999535` or later), and record the outcome in Section 3. Include the date, computer/OS, `git rev-parse HEAD` output, any uncommitted changes, Chrome version, the `/v1/health` output, whether the session survives a reload, at least one audible end-to-end run each for HASTANE, DOKTOR and YARDIM, and one recoverable-failure-and-retry case. Record the observed FPS. If using a different computer from the SB-70 candidate, repeat the [full SB-70 checklist](../SB-70_Local_Piper_Service.md#demo-computer-checklist-ac-5-ac-6).
 - Do one real network-disabled run before claiming offline operation anywhere.
 - Confirm which computer is actually used for 25 December — Yasmin's Windows machine is the only one with a recorded full checklist so far (SB-70), but that was at an earlier revision.
