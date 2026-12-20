@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createSignToVoiceSession } from '../signToVoiceSession.js'
+import { createCaptureSession, hasEnoughRecognitionInput, MIN_FRAMES } from './captureSession.js'
+import { extractFeatures } from './features.js'
 import { test } from 'node:test'
 import {
   CLASS_IDS,
@@ -30,6 +33,28 @@ function fixtureModel() {
     intercept: [0, 0, 0],
   }
 }
+
+test('captured features produce a single editable transfer per pilot prediction', () => {
+  const flow = createSignToVoiceSession()
+  const capture = createCaptureSession({ extractFeatures, isUsable: hasEnoughRecognitionInput }, () => {})
+  const points = n => [Array.from({ length: n }, () => ({ x: 0, y: 0 }))]
+  const frame = { poseLandmarks: points(33), leftHandLandmarks: points(21), rightHandLandmarks: [] }
+  frame.poseLandmarks[0][12].x = 1
+  const model = fixtureModel()
+  for (const [index, word] of ['Doktor', 'Hastane', 'Yardım'].entries()) {
+    capture.start()
+    for (let i = 0; i < MIN_FRAMES; i++) capture.pushFrame(frame, i * 60)
+    model.coef[index][96] = 10 // Synthetic weight on the left-hand presence flag.
+    const result = predict(model, capture.finish().features)
+    model.coef[index][96] = 0
+    assert.equal(flow.accept(result), true)
+    const original = flow.getState()
+    assert.equal(original.recognized, word)
+    assert.equal(flow.accept(result), false)
+    assert.deepEqual(flow.getState(), original)
+    flow.invalidate()
+  }
+})
 
 test('validates the handed-over model contract and parameter dimensions', () => {
   assert.equal(validateModel(fixtureModel()).feature_count, FEATURE_COUNT)
