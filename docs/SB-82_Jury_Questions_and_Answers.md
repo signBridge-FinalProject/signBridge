@@ -17,24 +17,24 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
    Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [project overview](../README.md).
 
 2. **Which direction works in this demo?**  
-   The intended flow is sign to Turkish text to speech. The three isolated signs are HASTANE, DOKTOR and YARDIM. Continuous translation, speech-to-sign and an avatar are outside the pilot. Integrated behavior awaits SB-77 verification.  
-   Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77).
+    The integrated pilot on main (SB-77, PR #82) takes isolated signs to editable Turkish text and local Piper speech only after confirmation. It covers HASTANE, DOKTOR and YARDIM. Continuous translation, speech-to-sign and avatars are outside this demo. The SB-81 live test found 3/9 correct, 2 wrong and 4 rejected captures.  
+    Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
 
 3. **Why only three signs?**  
    A small vocabulary makes it possible to inspect the complete path and measure errors within the available time. The baseline chooses one of the three classes, so an unsupported sign can be misclassified. We have not established open-vocabulary recognition.  
    Evidence · [SB-64](https://el-dili.atlassian.net/browse/SB-64).
 
 4. **How does the recogniser represent a sign?**  
-   The shared feature contract uses selected pose and both hand coordinates with presence flags. It specifies 98 features per step, resampled to 16 steps, giving 1,568 values. Python/browser parity is being checked separately.  
-   Evidence · [SB-72](https://el-dili.atlassian.net/browse/SB-72), [SB-84](https://el-dili.atlassian.net/browse/SB-84).
+    The SB-72 contract uses selected pose and hand coordinates with presence flags, resampled to 16 steps of 98 features (1,568 values). SB-84 checks numeric parity on identical inputs. This does not establish that different landmark extractors are equivalent.  
+    Evidence · [SB-72](https://el-dili.atlassian.net/browse/SB-72), [SB-84](https://el-dili.atlassian.net/browse/SB-84).
 
 5. **Why logistic regression?**  
    It provides a compact baseline whose scores can be inspected and whose feature processing can be compared between Python and the browser. It only covers the three pilot classes. We have not established that it is the best model for general TİD.  
    Evidence · [SB-64](https://el-dili.atlassian.net/browse/SB-64), [SB-74](https://el-dili.atlassian.net/browse/SB-74).
 
 6. **What accuracy did you measure?**  
-   In SB-64, the 365-clip training run scored 58/58 on the same three-class validation set, and the 120-clip subset run scored 57/58. The test split was excluded. These figures are validation results for that baseline. Live accuracy on a new person remains subject to SB-75 and SB-81.  
-   Evidence · [SB-64](https://el-dili.atlassian.net/browse/SB-64), [SB-75](https://el-dili.atlassian.net/browse/SB-75), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
+    SB-64 scored 58/58 on its three-class validation set with 365 training clips and 57/58 with the 120-clip subset. Those are validation results, not live accuracy. In SB-81, the independent live session had DOKTOR 1/6, HASTANE 1/1 and YARDIM 1/2 correct, including rejected captures in the denominator. Total 3/9 correct, 2 wrong (DOKTOR predicted as HASTANE), 4 rejected. The small repeated sample does not establish general accuracy. AC-3 on the selected demo computer remains pending.  
+    Evidence · [SB-64](https://el-dili.atlassian.net/browse/SB-64), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
 
 7. **How did you reduce data leakage?**  
    The baseline used the original signer-separated split and fitted scaling on training data only. The 58 validation clips came from six validation signers. We excluded the test split from that experiment. New-person transfer requires separate live measurement.  
@@ -45,27 +45,27 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
    Evidence · [SB-66](https://el-dili.atlassian.net/browse/SB-66), [SB-72](https://el-dili.atlassian.net/browse/SB-72).
 
 9. **How do you know the browser matches training?**  
-   SB-84 checks identical numeric inputs through Python and JavaScript, including masks, interpolation, resampling and model scores. SB-76 separately compares extractors on the same video. Until results are recorded, full browser parity remains unverified.  
-   Evidence · [SB-84](https://el-dili.atlassian.net/browse/SB-84), [SB-76](https://el-dili.atlassian.net/browse/SB-76).
+    SB-84 compared Python and JavaScript on identical numeric inputs. Its handover run passed 793/793 required checks plus two informational cases; two stored invalid-value cases differ because the browser cannot inspect values behind a missing-group mask. SB-76 separately found 5/6 predicted classes agreed across extractors, including 3/3 native 1280×720 clips. This is agreement, not accuracy. The demo retained the on-device Tasks path with revalidation planned; detector equivalence is not established.  
+    Evidence · [SB-76](https://el-dili.atlassian.net/browse/SB-76), [SB-84](https://el-dili.atlassian.net/browse/SB-84).
 
 10. **What happens if recognition is wrong?**  
-    The planned interface shows the model's original output and lets the user edit it before confirming speech. The original prediction must come from the model. SB-77 checks cancellation and stale results. We will report the observed behavior after integration.  
-    Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-71](https://el-dili.atlassian.net/browse/SB-71).
+    SB-77 preserves the original prediction while allowing the text to be edited and explicitly confirmed before speech. Invalid captures can be retried. SB-81 observed two DOKTOR → HASTANE misclassifications and four rejected captures overall. The user should check the text; no open-vocabulary or clinical reliability claim is made.  
+    Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
 
 11. **Why Piper and how fast is it?**  
-    We evaluated local Turkish synthesis with piper-tts 1.9.1 and ONNX Runtime 1.32.0 on Windows CPU. Model load took 0.530194 s. The first synthesis took 2.395273 s and the next five took 0.026193–0.047799 s including WAV writing. This was one run, and end-to-end latency is still pending.  
-    Evidence · [SB-69](https://el-dili.atlassian.net/browse/SB-69), [PR #68](https://github.com/signBridge-FinalProject/signBridge/pull/68).
+    Piper runs locally after confirmation. SB-69 measured one synthesis run: the first WAV generation took 2.395273 s and subsequent samples 0.026193–0.047799 s including writing. SB-81 recorded click-to-playing values of 474.4, 812.3 and 732.4 ms; screen-recording onset estimates ranged from about 630 to 1,080 ms. HASTANE attempt 1 measured only play() to playing (306.6 ms). Playback events do not independently prove audible onset. The designated demo-computer check remains pending.  
+    Evidence · [SB-69](https://el-dili.atlassian.net/browse/SB-69), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
 
 12. **Was the Turkish speech understandable?**  
     Two independent listeners found all six samples intelligible (6/6 each). Slight clipping was reported at the end of the first three words. The final three sentences had no reported clipping. One listener noted a synthetic voice quality.  
     Evidence · [SB-69](https://el-dili.atlassian.net/browse/SB-69).
 
 13. **Does the system send private data outside the device?**  
-    The demo design calls for local recognition and local speech after confirmation. The service work specifies loopback binding and no text or audio persistence by default. Verify the deployed configuration and network behavior in SB-70 and SB-86 before claiming fully offline operation.  
-    Evidence · [SB-70](https://el-dili.atlassian.net/browse/SB-70), [SB-86](https://el-dili.atlassian.net/browse/SB-86).
+    The app uses local browser recognition and loopback Piper with no text or audio persistence by default (SB-70/SB-77). Do not claim fully offline operation without a network-disabled run on the selected demo computer. SB-86 tracks setup verification. Keep private assets and recordings outside public records.  
+    Evidence · [SB-70](https://el-dili.atlassian.net/browse/SB-70), [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-86](https://el-dili.atlassian.net/browse/SB-86).
 
 14. **Can you show or redistribute AUTSL material?**  
-    The documented access is academic, and internal noncommercial experiments were discussed. Jury display of videos, frames or landmarks and deployment of the trained model in the demo remain unclear. Public redistribution is outside the established scope. Seek team/advisor confirmation for the intended use and use permitted team footage or aggregate evidence while unresolved.  
+    SB-78 confirms academic access and records internal noncommercial experiments. Jury display of AUTSL video, frames or landmarks and deployment of the trained model in the demo remain unclear; public redistribution is outside the established scope. Seek the team/advisor's decision on these specific uses. Use permitted team footage and aggregate evidence while unresolved.  
     Evidence · [SB-78](https://el-dili.atlassian.net/browse/SB-78).
 
 15. **What are the Piper licensing conditions?**  
@@ -73,23 +73,24 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
     Evidence · [SB-69](https://el-dili.atlassian.net/browse/SB-69), [Piper licensing guide](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md), [voice card](https://huggingface.co/rhasspy/piper-voices/blob/58a8b9408e89ae616f72cdef2df05ebce43aa58d/tr/tr_TR/dfki/medium/MODEL_CARD).
 
 16. **How will you demonstrate accessibility?**  
-    The planned flow supports review and explicit confirmation before audio. Independent verification includes keyboard focus and Enter behavior. We will report observed results from SB-81 and any defects. A full accessibility conformance assessment has not been established.  
+    SB-81 verified basic Tab, Shift+Tab and Enter navigation on the tested home/mode links and confirmation button. No media/speech events occurred before confirmation in the instrumented trials. Text-edit navigation and Stop were not tested. The selected demo-computer run remains pending. A full accessibility conformance assessment has not been established.  
     Evidence · [SB-81](https://el-dili.atlassian.net/browse/SB-81), [SB-77](https://el-dili.atlassian.net/browse/SB-77).
 
 17. **What if the camera or service fails during the presentation?**  
-    Show the recoverable error and retry only when safe. SB-80 plans a labelled recorded-input path through the real pipeline, and SB-87 plans a screen recording of the full flow. Use either only after verification, clearly label recorded input, and disclose any failed live attempt.  
+    SB-77 supports retry after invalid capture. SB-80 labels recorded input through the real pipeline; SB-87 tracks a separately labelled screen-recorded backup. Verify the selected computer and backup playback before the presentation. Disclose failed live attempts and clearly label prerecorded material.  
     Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-80](https://el-dili.atlassian.net/browse/SB-80), [SB-87](https://el-dili.atlassian.net/browse/SB-87).
 
 18. **What would you improve next?**  
-    First measure new-person performance and resolve parity and permission questions. Then evaluate additional classes and unsupported-sign handling with appropriate data and independent testing. Continuous signing and avatar generation would need separate linguistic and technical validation.  
-    Evidence · [SB-75](https://el-dili.atlassian.net/browse/SB-75), [SB-78](https://el-dili.atlassian.net/browse/SB-78), [project overview](../README.md).
+    Prioritise the observed DOKTOR/HASTANE confusion, rejected captures, demo-computer verification and unresolved permission decisions. Evaluate additional classes and unsupported-sign handling with appropriate data and independent testing. Continuous signing and avatars need separate validation.  
+    Evidence · [SB-75](https://el-dili.atlassian.net/browse/SB-75), [SB-78](https://el-dili.atlassian.net/browse/SB-78), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
 
 ## Update before rehearsal
 
-- SB-77 owner supplies the tested commit, environment, actual flow outcomes for all three signs, recoverable errors and cancellation results.
-- SB-81 supplies per-sign correct/total attempts, test conditions, observed end-to-end audio latency and defects. Keep results explicitly unmeasured until evidence arrives.
-- SB-84 and SB-76 owners confirm parity results and limitations. SB-78 records academic access as confirmed, jury display and model deployment as unclear, and public redistribution as outside the current scope. Obtain a team/advisor decision on the unclear uses before demonstrating restricted material.
-- Ceren updates answers and links to verified evidence. Yasmin reviews the brief and coordinates the slide/rehearsal alignment under SB-79. Record review and unresolved questions before the presentation.
+- SB-77 integrated the sign-to-text-to-Piper flow; the tested SB-81 revision was `699953527103f736083b48db4509bbcb7de1c117`. See [SB-77](https://el-dili.atlassian.net/browse/SB-77) and [SB-81](https://el-dili.atlassian.net/browse/SB-81) for the observed results and limitations.
+- Ceren records the SB-81 live results, timing methods and defects above. AC-3 remains pending until the selected presentation computer is tested. Confirm which guide the independent participant followed.
+- SB-76 reports 5/6 extractor prediction agreement, including 3/3 native 1280×720 clips. SB-84 covers numeric parity on identical inputs, with the missing-group validation limitation. Do not conflate either with live accuracy.
+- SB-78 leaves jury display and model deployment permissions unclear; the team/advisor must decide the specific uses. Public redistribution is outside the established scope.
+- Yasmin reviews this brief and checks slide alignment under SB-79. Record review and unresolved questions before rehearsal.
 
 ## Jury feedback process
 
