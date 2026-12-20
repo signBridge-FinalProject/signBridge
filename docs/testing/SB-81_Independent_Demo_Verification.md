@@ -4,7 +4,7 @@
 
 - SignBridge-TR local preview, Windows / Chrome, `http://127.0.0.1:4173/`.
 - Tested revision reported from local checkout: `699953527103f736083b48db4509bbcb7de1c117` (SB-77 on main).
-- The participant was confirmed by the tester to be outside training and did not implement the integrated flow. Exact OS/browser versions were not recorded. The designated demo computer is still to be agreed; Kutay's computer is the provisional candidate.
+- The participant was confirmed by the tester to be outside training and did not implement the integrated flow. Exact OS/browser versions were not recorded. The team has not selected a presentation computer. The existing test used the local Windows/Chrome setup.
 
 ## Live recognition
 
@@ -47,13 +47,24 @@ HASTANE 1 has no reliable full click-to-audio measurement and is excluded from f
 | No media/speech events before confirmation in live instrumented trials | Passed |
 | Text-edit navigation and Stop button | Not tested |
 
-An additional recording showed a confirmation followed by no audio and a return to the enabled button. The cause was not verified; it is excluded from latency trials.
+## Defect observations (AC-4)
+
+| Observation | Expected | Observed | Reproducibility |
+| --- | --- | --- | --- |
+| Silent confirmation | Confirmed text is spoken | One additional recording returned to enabled state with no audible output | Unknown; stop/cancellation was not verified. Excluded from timing trials. |
+| DOKTOR classification | DOKTOR | HASTANE on two attempts | Observed twice in the nine attempts; exact gesture variants were not recorded. |
+
+Both observations refer to the Windows/Chrome local preview at revision `699953527103f736083b48db4509bbcb7de1c117`. Exact OS/browser versions were not recorded.
+
+## Independent walkthrough (AC-1)
+
+The participant did not implement the integrated flow. Recorded checks cover Tab/Shift+Tab on home navigation and mode links and Enter on a navigation link and the confirmation button. Text editing and Stop keyboard behavior were not tested. The exact guide followed by the participant still needs confirmation; the project's local demo instructions are in `frontend/README.md`.
 
 ## Findings and follow-up
 
 - Reproduce DOKTOR classified as HASTANE and record expected/observed behavior, revision and environment.
 - Retain rejected attempts and verify retry behavior.
-- Kutay and the team will confirm the designated demo computer. His computer is the provisional candidate. Run the end-to-end listening test on the selected computer and record hardware and software versions.
+- The team will select the demo computer. AC-3 remains pending until an end-to-end listening test is run on that computer with hardware/software versions, revision, heard output and timing boundaries recorded. Existing measurements time confirmation to playback or recorded audio onset and exclude the human text-review interval.
 - Obtain independent review from the planned reviewer Kutay or an authorized independent teammate.
 
 Private recordings and model assets are excluded.
