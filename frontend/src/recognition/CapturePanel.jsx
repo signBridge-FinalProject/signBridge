@@ -247,8 +247,11 @@ export function CapturePanel({ onPrediction, onCaptureInvalidation }) {
         </>
       )}
 
-      {/* The element itself is never attached to a recorder; it only feeds the live detect loop. */}
-      <video ref={videoRef} muted playsInline className="capture-video" style={{ display: ready ? 'block' : 'none' }} />
+      {source === 'file' && openState !== 'idle' && (
+        <strong className="recorded-input" role="status">KAYITLI GİRDİ (RECORDED INPUT)</strong>
+      )}
+      <video ref={videoRef} muted playsInline disablePictureInPicture={source === 'file'}
+        className="capture-video" style={{ display: ready ? 'block' : 'none' }} />
 
       {ready && (
         <>

@@ -52,6 +52,18 @@ The public login is `/giris`. The current application routes are `/`, `/isarette
 4. Check the original prediction, choose **Metne aktar**, edit the draft and choose **İncele**. Only **Onayla ve seslendir** sends the reviewed text to Piper. Choose **Yeni yakalama** to discard the draft and stop audio.
 5. Test DOKTOR, HASTANE and YARDIM separately. Record revision, environment, intended sign, original prediction, review and playback outcome, including failures. Keep private assets, identifiers and personal data out of the record.
 
+### SB-80 recorded input
+
+After selecting the model, choose **Yerel video**, **Video seç** and **Başla** with a permitted local clip. The **KAYITLI GİRDİ (RECORDED INPUT)** label stays with the capture panel through processing and review. **Videoyu kapat** or switching to **Kamera** clears the recorded session. The same landmark, feature and logistic regression pipeline processes both sources.
+
+For the optional browser check, use installed Chrome and make the Playwright Node package available to the script (for example, via `NODE_PATH`). From `frontend`, run `npm run dev -- --host 127.0.0.1 --port 5178 --strictPort`. In another terminal in the same directory run:
+
+```sh
+node --env-file=.env.local scripts/check-recorded-input.cjs "<private-runtime-model>" "<permitted-sign-video>"
+```
+
+On 20 December 2026 the SB-80 working tree based on `6999535` passed this check on Windows with Node 24.14.0, headless Chrome 159.0.8154.110 and a 390 × 720 viewport. The label was visible at all four sampled playback events and after Escape and scrolling in both directions. Editing the transferred text and reviewing it left the original prediction unchanged. Switching to camera cleared the result and label. An earlier attempt with another clip returned a short-capture warning. The check requires a clip that passes the existing capture thresholds and stops before speech submission. It does not measure classification accuracy.
+
 ## Verify the local demo
 
 | Action | Expected result |
