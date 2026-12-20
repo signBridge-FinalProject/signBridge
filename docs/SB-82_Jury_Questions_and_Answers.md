@@ -4,7 +4,7 @@
 
 ## Readiness
 
-This is a preparation brief for the 25 December presentation. The integrated flow is tracked in [SB-77](https://el-dili.atlassian.net/browse/SB-77), and independent live verification in [SB-81](https://el-dili.atlassian.net/browse/SB-81). Both are pending at preparation time. Update answers with their actual results before rehearsal. Do not present planned behavior as a completed demonstration.
+This is a preparation brief for the 25 December presentation. [SB-77](https://el-dili.atlassian.net/browse/SB-77) integrated the sign-to-text-to-Piper flow, and [SB-81](https://el-dili.atlassian.net/browse/SB-81) recorded an independent live test. The designated demo-computer listening and timing check remains pending under SB-81 AC-3. Slide alignment under SB-79 is pending. Present measured results with their limitations.
 
 ## Opening answer
 
@@ -45,8 +45,8 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
    Evidence · [SB-66](https://el-dili.atlassian.net/browse/SB-66), [SB-72](https://el-dili.atlassian.net/browse/SB-72).
 
 9. **How do you know the browser matches training?**  
-    SB-84 compared Python and JavaScript on identical numeric inputs. Its handover run passed 793/793 required checks plus two informational cases; two stored invalid-value cases differ because the browser cannot inspect values behind a missing-group mask. SB-76 separately found 5/6 predicted classes agreed across extractors, including 3/3 native 1280×720 clips. This is agreement, not accuracy. The demo retained the on-device Tasks path with revalidation planned; detector equivalence is not established.  
-    Evidence · [SB-76](https://el-dili.atlassian.net/browse/SB-76), [SB-84](https://el-dili.atlassian.net/browse/SB-84).
+    SB-84 compared Python and JavaScript on identical numeric inputs. With the handover model, vectors and private validation clips, its two NumPy environments each passed 851/851 required checks, plus two informational cases. SB-77 separately reran 793/793 required checks plus two informational cases with the verified handover model and without the private landmark directory. Python can reject invalid stored values behind a missing-group mask that the browser cannot inspect. SB-76 separately measured 5/6 extractor prediction agreement, including 3/3 native 1280×720 clips. Agreement is not accuracy or proof of extractor equivalence. The demo retained on-device Tasks with revalidation planned.  
+    Evidence · [SB-76](https://el-dili.atlassian.net/browse/SB-76), [SB-84](https://el-dili.atlassian.net/browse/SB-84), [SB-77](https://el-dili.atlassian.net/browse/SB-77).
 
 10. **What happens if recognition is wrong?**  
     SB-77 preserves the original prediction while allowing the text to be edited and explicitly confirmed before speech. Invalid captures can be retried. SB-81 observed two DOKTOR → HASTANE misclassifications and four rejected captures overall. The user should check the text; no open-vocabulary or clinical reliability claim is made.  
@@ -77,8 +77,8 @@ SignBridge-TR explores accessible communication from isolated Turkish Sign Langu
     Evidence · [SB-81](https://el-dili.atlassian.net/browse/SB-81), [SB-77](https://el-dili.atlassian.net/browse/SB-77).
 
 17. **What if the camera or service fails during the presentation?**  
-    SB-77 supports retry after invalid capture. SB-80 labels recorded input through the real pipeline; SB-87 tracks a separately labelled screen-recorded backup. Verify the selected computer and backup playback before the presentation. Disclose failed live attempts and clearly label prerecorded material.  
-    Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-80](https://el-dili.atlassian.net/browse/SB-80), [SB-87](https://el-dili.atlassian.net/browse/SB-87).
+    SB-77 supports retry after invalid capture. SB-81 recorded one additional confirmation with no audible output and a return to the enabled button. Its cause and reproducibility are unknown; it was excluded from latency trials. Check the confirmed text and audio output, retry if appropriate, and verify the full listening flow on the selected demo computer. SB-80 labels recorded input through the real pipeline; SB-87 tracks a separately labelled screen-recorded backup. Verify backup playback before presentation and disclose failed live attempts.  
+    Evidence · [SB-77](https://el-dili.atlassian.net/browse/SB-77), [SB-80](https://el-dili.atlassian.net/browse/SB-80), [SB-87](https://el-dili.atlassian.net/browse/SB-87), [SB-81](https://el-dili.atlassian.net/browse/SB-81).
 
 18. **What would you improve next?**  
     Prioritise the observed DOKTOR/HASTANE confusion, rejected captures, demo-computer verification and unresolved permission decisions. Evaluate additional classes and unsupported-sign handling with appropriate data and independent testing. Continuous signing and avatars need separate validation.  
