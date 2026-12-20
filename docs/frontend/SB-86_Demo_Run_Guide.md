@@ -61,7 +61,21 @@ The earlier evidence comes from [SB-70's own demo-computer checklist](../SB-70_L
 
 Separately, the live-camera → recognition → edit → confirm → audible-Piper flow and a recoverable-failure/retry case were verified on 19–20 December 2026 at revision `74f4050` (squash-merged into `main` as `6999535`), on two team members' own laptops (not the presentation candidate) — see the evidence posted on [PR #82](https://github.com/signBridge-FinalProject/signBridge/pull/82).
 
-**Pending verification.** While the presentation computer is undecided, the [reviewer](https://github.com/signBridge-FinalProject/signBridge/pull/84#issuecomment-7886377651) requested an initial run on an available computer. Follow Section 2 from a cold stop, reload after sign-in to check session persistence, and record the results here using [Section 6](#6-open-items-before-25-december). Note any unclear or incorrect steps. Repeat the run on the selected presentation computer to complete AC-2.
+### 21 December 2026 — live Windows walkthrough (UTC+3)
+
+The team requested an interim run while the presentation computer is undecided. We used a Windows 11 Home laptop (build 26300, ASUS FHD webcam), Chrome 159.0.8154.110, Node 24.14.0 and Python 3.11.18. The app and Piper ran from a separate checkout of `main` at `143d8c8e666bc45a18b1f642cc005db75137a2e1` with no source edits. The build refreshed two tracked WASM JavaScript files with line-ending differences only. The private classifier, MediaPipe model and both Piper voice files matched their expected SHA-256 values.
+
+- Both ports were idle before startup. Piper listened on loopback and reported ready in 4.27 s. `GET /v1/health` returned `{"status":"ready","voice":"tr_TR-dfki-medium","sampleRate":22050}`. The production preview then started on `127.0.0.1:4173`.
+- Playwright opened a fresh Chrome profile, signed in with a local test account and reloaded the protected page. Session POST and subsequent GET returned 204. The page remained accessible. Chrome camera permission was granted through the test harness for this origin. The manual permission prompt was not tested.
+- A deliberately short capture showed “Yakalama çok kısa sürdü”. **Tekrar dene** restored **Başla**. Several later attempts also required retries. Keep a hand and the upper body visible throughout the sign and finish promptly. For the later attempts the harness clicked **Bitti** about three seconds after the operator clicked **Başla**. The operator reviewed and confirmed speech manually.
+
+| Live sign | FPS when the result appeared | Piper and browser outcome |
+|---|---:|---|
+| HASTANE | 14.6 | HTTP 200, server time 141 ms, playback completed |
+| DOKTOR | 13.8 | HTTP 200, server time 327 ms, playback completed after retries |
+| YARDIM | 12.5 | Recognised after retry. The operator confirmed successful audible playback. |
+
+The operator confirmed successful runs for all three signs. The captured Piper log contains two speech requests, for HASTANE and DOKTOR. YARDIM playback was verified by the operator. Repeat the walkthrough on the selected presentation computer as described in Section 6. FPS values are snapshots, not sustained rates. No network-disabled run was performed.
 
 ## 4. Troubleshooting checklist (AC-3)
 
@@ -86,7 +100,7 @@ Network note: `npm ci`, `npm run fetch-model`, and the one-time Piper voice down
 
 ## 5. Asset locations and versions (AC-4)
 
-None of these are committed to the repository.
+The WASM runtime is tracked in the tested revision and refreshed by the build. Keep the classifier, Holistic model and Piper voice files outside version control.
 
 | Asset | Where it comes from | Where it lives locally | Version / integrity check |
 |---|---|---|---|
